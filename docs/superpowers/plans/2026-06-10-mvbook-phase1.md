@@ -18,7 +18,7 @@
 - 关键 API（均已从头文件核实）：
   - `SciImage(unsigned char* data, int step, int rows, int cols, int channel, SciImageType depth)`；`bool ReadImage(const char*)`；`bool SaveImage(const char*, int compression=60)`。`SciImageType` 枚举：`SCI_IMAGE_8U = 0` 等（`SciDataDef.h`）。
   - `SciPoint(double x, double y)`，公有成员 `x`、`y`；`SciPointArray`：`Length()`、`operator[]`、`Append()`。
-  - `SciROI`：`AddRect1(SciPoint& topLeft, SciPoint& bottomRight)`、`AddRect2(中心,宽,高,角度)`、`AddCircle(SciPoint& center, double radius)`。
+  - `SciROI`：`GenRect1(SciPoint& topLeft, SciPoint& bottomRight)`、`GenRect2(中心,宽,高,角度)`、`GenCircle(SciPoint& center, double radius)`、`GenTorus(中心,内径,外径,...)`（注意是 Gen* 系列；Task 5 实测 AddRect1 不存在）。
   - `SCIMV::SciSvFilter`：`Mean(src, ROI, &dst, kx, ky)`、`Gaussian(src, ROI, &dst, kx, ky, sigmaX, sigmaY)`、`Median(src, ROI, &dst, kx, ky)`、`Bilateral(src, ROI, &dst, kernelSize, space_sigma, color_sigma)`，返回 `long`（0=成功）。
   - `SCIMV::SciSvLineLocator`：
     - `LineLocator(srcImg, ROI, region, strengthThresh, direction, polarity, edgeWidth, projectWidth, edgeType, fitMethod, searchLineCount, rejectRatio, rejectDist, findPointType, SciOverlay* dstLine, float* dstAngleDeg, SciPointArray* dstPtArr, SciPointArray* dstEffectPtArr, SciPointArray* dstRejectPtArr)`；direction: 0上→下 1下→上 2左→右 3右→左；polarity: 0黑→白 1白→黑 2所有；fitMethod: 0最小二乘 1Huber 2局部拟合。
@@ -454,8 +454,8 @@ int main() {
     SciImage src(buf.data(), W, H, W, 1, SCI_IMAGE_8U);
 
     SciROI roi;
-    SciPoint tl(0, 0), br(W - 1, H - 1);   // AddRect1 接收非 const 引用，必须用具名变量
-    roi.AddRect1(tl, br);
+    SciPoint tl(0, 0), br(W - 1, H - 1);   // GenRect1 接收非 const 引用，必须用具名变量
+    roi.GenRect1(tl, br);
 
     SciImage dst;
     SCIMV::SciSvFilter filter;
@@ -555,7 +555,7 @@ static void save(const std::vector<unsigned char>& buf, const char* name) {
 static void runFilter(SciImage& src, const char* tag) {
     SciROI roi;
     SciPoint tl(0, 0), br(W - 1, H - 1);
-    roi.AddRect1(tl, br);
+    roi.GenRect1(tl, br);
     SCIMV::SciSvFilter f;
     SciImage dst;
     char path[512];
@@ -757,7 +757,7 @@ int main() {
     // --- 找线：ROI 横跨左边缘，从左到右扫描 ---
     SciROI lineROI;
     SciPoint lineTL(100, 70), lineBR(240, 410);
-    lineROI.AddRect1(lineTL, lineBR);
+    lineROI.GenRect1(lineTL, lineBR);
     SCIMV::SciSvLineLocator lineLoc;
     SciPointArray edgePts;
     long rc = lineLoc.LinePointsLocator(src, lineROI, emptyRegion,
@@ -780,7 +780,7 @@ int main() {
     // --- 找圆：圆形 ROI 罩住孔 ---
     SciROI circleROI;
     SciPoint center(430, 240);
-    circleROI.AddCircle(center, 95);
+    circleROI.GenCircle(center, 95);
     SCIMV::SciSvEllipseLocator circleLoc;
     SciOverlay circleShape;
     SciPointArray circlePts, circleEffect, circleReject;
@@ -817,7 +817,7 @@ try { Invoke-SciExample -Exe $exe } finally { Pop-Location }
 
 Run: `pwsh E:\openSourceProject\mvbook\code\geometric_primitives\build.ps1`
 Expected: 各 `rc=0`，`pts` 数量 ≥ 40，`CH14 EXAMPLE OK` 且 Huber RMSE < LSQ RMSE（毛刺段被降权/剔除）；`figures\geometric_primitives\` 生成 4 张 png。
-排错提示：若 `LinePointsLocator` 找不到点，把 `strengthThresh` 降到 15 或 `polarity` 改 2；若 EllipseLocator 对圆 ROI 报参数错误，改用 `AddRect1` 矩形 ROI 罩住整孔再试（部分版本圆 ROI 仅新接口支持）。
+排错提示：若 `LinePointsLocator` 找不到点，把 `strengthThresh` 降到 15 或 `polarity` 改 2；若 EllipseLocator 对圆 ROI 报参数错误，改用 `GenTorus(中心, 内径45, 外径95)` 圆环 ROI 或 `GenRect1` 矩形 ROI 罩住整孔再试。
 
 - [ ] **Step 4: 人工查看图片**（边缘点应贴合矩形左边缘与圆孔轮廓；剔除点集中在毛刺段）。
 
