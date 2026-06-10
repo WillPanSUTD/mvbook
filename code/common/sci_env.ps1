@@ -1,4 +1,4 @@
-# 公共：SciVision SDK 路径与编译函数
+﻿# 公共：SciVision SDK 路径与编译函数
 $script:SDK = 'G:\SciVisionSDK'
 $script:VsDevCmd = 'C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\Tools\VsDevCmd.bat'
 
@@ -21,7 +21,10 @@ function Build-SciExample {
 
 function Invoke-SciExample {
     param([Parameter(Mandatory)] [string]$Exe, [string[]]$Args = @())
-    $env:PATH = "$script:SDK\bin\x64;$env:PATH"
+    $sdkBin = "$script:SDK\bin\x64"
+    if (($env:PATH -split ';') -notcontains $sdkBin) {
+        $env:PATH = "$sdkBin;$env:PATH"
+    }
     & $Exe @Args
     if ($LASTEXITCODE -ne 0) { throw "run failed ($LASTEXITCODE)" }
 }
