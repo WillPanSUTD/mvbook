@@ -98,7 +98,7 @@ long rc = lineLoc.LinePointsLocator(src, lineROI, emptyRegion,
     /*strengthThresh*/ 25, /*direction 左->右*/ 2, /*polarity 白->黑*/ 1,
     /*edgeWidth*/ 3, /*projectWidth*/ 5, /*edgeType 最佳*/ 2,
     /*searchLineCount*/ 60, /*findPointType 一阶导*/ 1, &edgePts);
-rc = lineLoc.FitLine(edgePts, /*fitMethod Huber*/ 1, 10, 5, 0, 0, &lineHuber, &rmseHuber, NULL);
+rc = lineLoc.FitLine(edgePts, /*fitMethod Huber*/ 1, 10, 5, 0, 0, &lineHuber, &rmseHuber, &distHuber);
 ```
 
 `LinePointsLocator` 的参数与 @sec-gp-edge-points 的原理一一对应：`strengthThresh=25` 是一阶导数幅值门槛；`direction=2` 指定从左向右扫描；`polarity=1` 只接受白→黑跳变（本例从亮背景进入暗工件）；`edgeWidth=3` 与 `projectWidth=5` 分别是差分跨度与投影平均宽度；`edgeType=2` 在多个候选中取强度最佳者；`searchLineCount=60` 条搜索线；`findPointType=1` 用一阶导数极值定位。输出 `edgePts` 即 60 个亚像素边缘点。`FitLine` 的 `fitMethod` 取 0 为最小二乘、1 为 Huber，随后的 `rejectRatio` 与 `rejectDist` 控制拟合中的离群点剔除（剔除轮数与距离门槛）——@sec-gp-line-fitting 实验中 LSQ 一侧正是用 `1, 20` 这对取值把剔除实际关掉的。
