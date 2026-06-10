@@ -1,0 +1,6 @@
+# Image Enhancement {.unnumbered}
+
+This part covers algorithms that improve image quality and prepare for
+subsequent locating and measurement: spatial filtering, thresholding,
+morphology, gray-level transforms, geometric transforms, frequency-domain
+processing, and advanced enhancement.

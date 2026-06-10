@@ -1,0 +1,6 @@
+# Recognition {.unnumbered}
+
+This part covers techniques for reading information from images and
+classifying it: 1D and 2D barcode recognition, optical character
+recognition (OCR), and classical classifiers that remain practical in
+industrial settings.

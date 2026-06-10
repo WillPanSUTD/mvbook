@@ -18,7 +18,7 @@
 - 关键 API（均已从头文件核实）：
   - `SciImage(unsigned char* data, int step, int rows, int cols, int channel, SciImageType depth)`；`bool ReadImage(const char*)`；`bool SaveImage(const char*, int compression=60)`。`SciImageType` 枚举：`SCI_IMAGE_8U = 0` 等（`SciDataDef.h`）。
   - `SciPoint(double x, double y)`，公有成员 `x`、`y`；`SciPointArray`：`Length()`、`operator[]`、`Append()`。
-  - `SciROI`：`AddRect1(SciPoint& topLeft, SciPoint& bottomRight)`、`AddRect2(中心,宽,高,角度)`、`AddCircle(SciPoint& center, double radius)`。
+  - `SciROI`：`GenRect1(SciPoint& topLeft, SciPoint& bottomRight)`、`GenRect2(中心,宽,高,角度)`、`GenCircle(SciPoint& center, double radius)`、`GenTorus(中心,内径,外径,...)`（注意是 Gen* 系列；Task 5 实测 AddRect1 不存在）。
   - `SCIMV::SciSvFilter`：`Mean(src, ROI, &dst, kx, ky)`、`Gaussian(src, ROI, &dst, kx, ky, sigmaX, sigmaY)`、`Median(src, ROI, &dst, kx, ky)`、`Bilateral(src, ROI, &dst, kernelSize, space_sigma, color_sigma)`，返回 `long`（0=成功）。
   - `SCIMV::SciSvLineLocator`：
     - `LineLocator(srcImg, ROI, region, strengthThresh, direction, polarity, edgeWidth, projectWidth, edgeType, fitMethod, searchLineCount, rejectRatio, rejectDist, findPointType, SciOverlay* dstLine, float* dstAngleDeg, SciPointArray* dstPtArr, SciPointArray* dstEffectPtArr, SciPointArray* dstRejectPtArr)`；direction: 0上→下 1下→上 2左→右 3右→左；polarity: 0黑→白 1白→黑 2所有；fitMethod: 0最小二乘 1Huber 2局部拟合。
@@ -454,8 +454,8 @@ int main() {
     SciImage src(buf.data(), W, H, W, 1, SCI_IMAGE_8U);
 
     SciROI roi;
-    SciPoint tl(0, 0), br(W - 1, H - 1);   // AddRect1 接收非 const 引用，必须用具名变量
-    roi.AddRect1(tl, br);
+    SciPoint tl(0, 0), br(W - 1, H - 1);   // GenRect1 接收非 const 引用，必须用具名变量
+    roi.GenRect1(tl, br);
 
     SciImage dst;
     SCIMV::SciSvFilter filter;
@@ -555,7 +555,7 @@ static void save(const std::vector<unsigned char>& buf, const char* name) {
 static void runFilter(SciImage& src, const char* tag) {
     SciROI roi;
     SciPoint tl(0, 0), br(W - 1, H - 1);
-    roi.AddRect1(tl, br);
+    roi.GenRect1(tl, br);
     SCIMV::SciSvFilter f;
     SciImage dst;
     char path[512];
@@ -757,7 +757,7 @@ int main() {
     // --- 找线：ROI 横跨左边缘，从左到右扫描 ---
     SciROI lineROI;
     SciPoint lineTL(100, 70), lineBR(240, 410);
-    lineROI.AddRect1(lineTL, lineBR);
+    lineROI.GenRect1(lineTL, lineBR);
     SCIMV::SciSvLineLocator lineLoc;
     SciPointArray edgePts;
     long rc = lineLoc.LinePointsLocator(src, lineROI, emptyRegion,
@@ -780,7 +780,7 @@ int main() {
     // --- 找圆：圆形 ROI 罩住孔 ---
     SciROI circleROI;
     SciPoint center(430, 240);
-    circleROI.AddCircle(center, 95);
+    circleROI.GenCircle(center, 95);
     SCIMV::SciSvEllipseLocator circleLoc;
     SciOverlay circleShape;
     SciPointArray circlePts, circleEffect, circleReject;
@@ -817,7 +817,7 @@ try { Invoke-SciExample -Exe $exe } finally { Pop-Location }
 
 Run: `pwsh E:\openSourceProject\mvbook\code\geometric_primitives\build.ps1`
 Expected: 各 `rc=0`，`pts` 数量 ≥ 40，`CH14 EXAMPLE OK` 且 Huber RMSE < LSQ RMSE（毛刺段被降权/剔除）；`figures\geometric_primitives\` 生成 4 张 png。
-排错提示：若 `LinePointsLocator` 找不到点，把 `strengthThresh` 降到 15 或 `polarity` 改 2；若 EllipseLocator 对圆 ROI 报参数错误，改用 `AddRect1` 矩形 ROI 罩住整孔再试（部分版本圆 ROI 仅新接口支持）。
+排错提示：若 `LinePointsLocator` 找不到点，把 `strengthThresh` 降到 15 或 `polarity` 改 2；若 EllipseLocator 对圆 ROI 报参数错误，改用 `GenTorus(中心, 内径45, 外径95)` 圆环 ROI 或 `GenRect1` 矩形 ROI 罩住整孔再试。
 
 - [ ] **Step 4: 人工查看图片**（边缘点应贴合矩形左边缘与圆孔轮廓；剔除点集中在毛刺段）。
 
@@ -897,3 +897,12 @@ Expected: 4 个产物（zh/en × HTML/PDF）全部成功，无 unresolved crossr
 git -C E:\openSourceProject\mvbook add -A
 git -C E:\openSourceProject\mvbook commit -m "chore: phase 1 complete - bilingual skeleton + two sample chapters"
 ```
+
+
+---
+
+## 执行后记（Phase 2 计划者请读）
+
+1. 图片引用约定已变更：章节内用项目内路径 `figures/<章名>/x.png`（非计划正文中的 `../figures/`）；构建脚本先运行 `scripts/sync-figures.ps1` 把根目录 `figures/` 镜像进 `zh/figures/`、`en/figures/`（两者已 gitignore）。
+2. Task 9 预期中"用 SDK dstRMSE 对比 LSQ/Huber"不可行：该版本 SDK 在 fitMethod=1（Huber）时 dstRMSE 输出 NaN。实际做法：从 FitLine 的距离数组输出自算统一内点 RMSE（|d|≤5px），并在 LSQ 侧用 rejectRatio=1/rejectDist=20 关闭剔除以展示拉偏。见 `code/geometric_primitives/main.cpp` 与第 14 章正文。
+3. 其他坑：SciROI 用 Gen* 系列方法；PS1 文件必须 UTF-8 带 BOM；SDK PNG 编码字节级不确定（重跑后 `git restore figures`）；MiKTeX 默认包仓库不可达会让 xelatex 挂死，本机已切换 TUNA 镜像并开 AutoInstall。

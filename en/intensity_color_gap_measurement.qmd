@@ -1,0 +1,5 @@
+# Intensity, Color, and Gap Measurement {#sec-intensity_color_gap_measurement}
+
+::: {.callout-note}
+This chapter has not been written yet. See the design document for planned content.
+:::

@@ -1,0 +1,5 @@
+# Imaging and Calibration {.unnumbered}
+
+This part explains how to acquire high-quality images: camera and lens
+selection and imaging models, light source and illumination design, and
+the principles and engineering practice of camera calibration.

@@ -1,0 +1,5 @@
+# 1D and 2D Barcode Recognition {#sec-barcodes}
+
+::: {.callout-note}
+This chapter has not been written yet. See the design document for planned content.
+:::

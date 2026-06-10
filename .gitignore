@@ -1,0 +1,12 @@
+/zh/_book/
+/en/_book/
+/zh/.quarto/
+/en/.quarto/
+*.exe
+*.obj
+*.pdb
+*.ilk
+/code/**/out/
+index_files/
+/zh/figures/
+/en/figures/

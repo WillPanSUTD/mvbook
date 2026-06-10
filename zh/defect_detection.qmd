@@ -1,0 +1,5 @@
+# 缺陷检测专题 {#sec-defect_detection}
+
+::: {.callout-note}
+本章尚未撰写。规划内容见设计文档第 5 节。
+:::

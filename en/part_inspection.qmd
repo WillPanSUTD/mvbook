@@ -1,0 +1,5 @@
+# Inspection {.unnumbered}
+
+This part covers algorithms for deciding whether a product passes or
+fails: blob analysis, contour analysis, shape feature description, and a
+dedicated treatment of defect detection for real production lines.

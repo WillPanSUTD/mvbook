@@ -1,0 +1,5 @@
+# 点云基础 {#sec-point_cloud_basics}
+
+::: {.callout-note}
+本章尚未撰写。规划内容见设计文档第 5 节。
+:::

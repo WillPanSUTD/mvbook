@@ -1,0 +1,6 @@
+# 3D Processing {.unnumbered}
+
+This part covers the processing and application of 3D data: point cloud
+representation and preprocessing, ICP registration and 3D rectification,
+and the complete workflows of 3D matching, 3D measurement, and 3D
+inspection.

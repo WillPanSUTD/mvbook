@@ -1,0 +1,6 @@
+# Foundations {.unnumbered}
+
+This part establishes the common language of the book: the representation,
+sampling, and quantization of digital images, together with mathematical
+preliminaries in linear algebra, probability and statistics, and
+optimization that underpin all later parts.

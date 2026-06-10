@@ -1,0 +1,6 @@
+# 3D Imaging {.unnumbered}
+
+This part covers the main imaging principles for acquiring 3D data:
+stereo vision, structured light, laser triangulation, photometric stereo,
+phase measuring deflectometry (PMD), and confocal imaging and focus
+variation, along with the scenarios each technique suits best.
