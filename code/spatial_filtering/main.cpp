@@ -60,22 +60,23 @@ static void runFilter(SciImage& src, const char* tag) {
     rc = f.Mean(src, roi, &dst, 5, 5);
     std::printf("Mean(%s) rc=%ld\n", tag, rc); if (rc) std::exit(1);
     std::snprintf(path, sizeof(path), "..\\..\\figures\\spatial_filtering\\%s_mean5.png", tag);
-    dst.SaveImage(path);
+    if (!dst.SaveImage(path)) { std::printf("save %s failed\n", path); std::exit(2); }
 
     rc = f.Gaussian(src, roi, &dst, 5, 5, 1.2, 1.2);
     std::printf("Gauss(%s) rc=%ld\n", tag, rc); if (rc) std::exit(1);
     std::snprintf(path, sizeof(path), "..\\..\\figures\\spatial_filtering\\%s_gauss5.png", tag);
-    dst.SaveImage(path);
+    if (!dst.SaveImage(path)) { std::printf("save %s failed\n", path); std::exit(2); }
 
     rc = f.Median(src, roi, &dst, 5, 5);
     std::printf("Median(%s) rc=%ld\n", tag, rc); if (rc) std::exit(1);
     std::snprintf(path, sizeof(path), "..\\..\\figures\\spatial_filtering\\%s_median5.png", tag);
-    dst.SaveImage(path);
+    if (!dst.SaveImage(path)) { std::printf("save %s failed\n", path); std::exit(2); }
 
+    // Bilateral(核直径9, 空间σ=3.0, 灰度σ=30.0)：灰度差超过≈3σ的邻居权重趋零，因而保边
     rc = f.Bilateral(src, roi, &dst, 9, 3.0, 30.0);
     std::printf("Bilateral(%s) rc=%ld\n", tag, rc); if (rc) std::exit(1);
     std::snprintf(path, sizeof(path), "..\\..\\figures\\spatial_filtering\\%s_bilateral.png", tag);
-    dst.SaveImage(path);
+    if (!dst.SaveImage(path)) { std::printf("save %s failed\n", path); std::exit(2); }
 }
 
 int main() {
