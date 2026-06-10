@@ -1,0 +1,6 @@
+# Locating {.unnumbered}
+
+This part covers the core algorithms for finding targets in an image:
+edge detection, detection of geometric primitives, the Hough transform,
+template matching, shape matching, and feature and color matching,
+concluding with ROI generation and fixturing on production lines.

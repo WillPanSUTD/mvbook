@@ -1,0 +1,5 @@
+# ICP Registration and 3D Rectification {#sec-icp_registration}
+
+::: {.callout-note}
+This chapter has not been written yet. See the design document for planned content.
+:::

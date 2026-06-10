@@ -1,0 +1,5 @@
+# Overview of 3D Imaging {#sec-3d_imaging_overview}
+
+::: {.callout-note}
+This chapter has not been written yet. See the design document for planned content.
+:::

@@ -1,0 +1,5 @@
+# Detecting Geometric Primitives {#sec-geometric_primitives}
+
+::: {.callout-note}
+This chapter has not been written yet. See the design document for planned content.
+:::

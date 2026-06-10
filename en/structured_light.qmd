@@ -1,0 +1,5 @@
+# Structured Light 3D Imaging {#sec-structured_light}
+
+::: {.callout-note}
+This chapter has not been written yet. See the design document for planned content.
+:::

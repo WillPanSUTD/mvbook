@@ -1,0 +1,5 @@
+# Gray-Level Transforms and Histograms {#sec-gray_transforms_histograms}
+
+::: {.callout-note}
+This chapter has not been written yet. See the design document for planned content.
+:::

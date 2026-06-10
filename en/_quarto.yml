@@ -1,0 +1,64 @@
+project:
+  type: book
+
+lang: en
+
+book:
+  title: "Machine Vision Algorithms: Principles and Industrial Practice"
+  chapters:
+    - index.qmd
+    - notations.qmd
+    - part: part_foundations.qmd
+      chapters: [digital_images.qmd, math_preliminaries.qmd]
+    - part: part_imaging.qmd
+      chapters: [cameras_and_lenses.qmd, illumination.qmd, camera_calibration.qmd]
+    - part: part_enhancement.qmd
+      chapters: [spatial_filtering.qmd, thresholding.qmd, morphology.qmd,
+                 gray_transforms_histograms.qmd, geometric_transforms.qmd,
+                 fourier.qmd, advanced_enhancement.qmd]
+    - part: part_locating.qmd
+      chapters: [edge_detection.qmd, geometric_primitives.qmd, hough_transform.qmd,
+                 template_matching.qmd, shape_matching.qmd,
+                 feature_color_matching.qmd, roi_and_fixturing.qmd]
+    - part: part_measurement.qmd
+      chapters: [caliper_measurement.qmd, geometric_measurement.qmd,
+                 intensity_color_gap_measurement.qmd]
+    - part: part_inspection.qmd
+      chapters: [blob_analysis.qmd, contour_analysis.qmd, shape_features.qmd,
+                 defect_detection.qmd]
+    - part: part_recognition.qmd
+      chapters: [barcodes.qmd, ocr.qmd, classical_classifiers.qmd]
+    - part: part_3d_imaging.qmd
+      chapters: [3d_imaging_overview.qmd, stereo_vision.qmd, structured_light.qmd,
+                 laser_triangulation.qmd, photometric_stereo.qmd,
+                 deflectometry.qmd, confocal_focus_variation.qmd]
+    - part: part_3d_processing.qmd
+      chapters: [point_cloud_basics.qmd, point_cloud_preprocessing.qmd,
+                 icp_registration.qmd, 3d_matching.qmd, 3d_measurement.qmd,
+                 3d_inspection.qmd]
+    - references.qmd
+  sidebar:
+    style: floating
+    collapse-level: 2
+    search: true
+  page-navigation: true
+
+bibliography:
+  - ../references/all.bib
+
+format:
+  html:
+    css: mvbook.css
+    toc-depth: 3
+    fig-align: center
+    lightbox: true
+    theme:
+      light: cosmo
+      dark: darkly
+  pdf:
+    pdf-engine: xelatex
+    latex-tinytex: false
+    documentclass: scrreprt
+    toc: true
+    toc-depth: 2
+    keep-tex: false

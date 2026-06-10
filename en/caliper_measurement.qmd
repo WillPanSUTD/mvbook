@@ -1,0 +1,5 @@
+# Caliper Measurement and Subpixel Localization {#sec-caliper_measurement}
+
+::: {.callout-note}
+This chapter has not been written yet. See the design document for planned content.
+:::

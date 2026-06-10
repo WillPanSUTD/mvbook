@@ -1,0 +1,11 @@
+# Preface {.unnumbered}
+
+This book systematically covers the algorithmic principles of industrial
+machine vision: from imaging and calibration, image enhancement, locating,
+measurement, inspection, and recognition to 3D imaging and 3D processing.
+Each chapter starts with intuition and mathematical principles, accompanied
+by pseudocode and runnable SciVision SDK C++ examples, and presents
+"Industry Case" callouts with real parameter experience from production
+lines.
+
+The companion code for the book lives in the repository's `code/` directory.

@@ -1,0 +1,5 @@
+# 3D Measurement {#sec-3d_measurement}
+
+::: {.callout-note}
+This chapter has not been written yet. See the design document for planned content.
+:::

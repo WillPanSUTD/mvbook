@@ -1,0 +1,5 @@
+# The Hough Transform {#sec-hough_transform}
+
+::: {.callout-note}
+This chapter has not been written yet. See the design document for planned content.
+:::

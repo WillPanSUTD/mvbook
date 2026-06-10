@@ -1,0 +1,5 @@
+# Measurement {.unnumbered}
+
+This part covers the core techniques of industrial measurement: caliper
+tools and subpixel edge localization, geometric measurement of distances
+and angles, and quantitative measurement of intensity, color, and gaps.
