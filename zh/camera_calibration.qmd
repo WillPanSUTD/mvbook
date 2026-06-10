@@ -1,0 +1,5 @@
+# 相机标定 {#sec-camera_calibration}
+
+::: {.callout-note}
+本章尚未撰写。规划内容见设计文档第 5 节。
+:::
