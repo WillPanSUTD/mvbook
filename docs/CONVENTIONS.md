@@ -1,0 +1,36 @@
+# 章节写作与工程约定（Phase 2+ 必读）
+
+样板章：`zh/spatial_filtering.qmd`（第 6 章）、`zh/geometric_primitives.qmd`（第 14 章）及其 `en/` 镜像。新章节遵循以下约定：
+
+## 章节结构
+1. 章首无标题导语（1-2 段，给出工业动机 + 引导图）
+2. 原理小节若干（直觉先行，再数学；公式 `$$` 独立成行）
+3. 实验小节（结果必须来自 `code/<章名>/` 真实运行，禁止编造数字）
+4. `## SciVision 实现`（嵌入与工程一致的代码片段，逐参数解释）
+5. `.industry-case` callout 1-2 个（150-250 字）
+6. `## 小结`（4-5 条要点 + 延伸阅读引用）
+
+## 标记约定
+- 章锚 `{#sec-<文件名>}`，小节锚 `{#sec-<缩写>-<主题>}`；图锚 `#fig-<缩写>-<名>`，子图引用 `@fig-xxx-a`
+- margin note `::: {.column-margin}` 每章 ≥2 处
+- 工业案例：`::: {.industry-case}` + `[工业案例：标题]{.case-title}`（en 版 `[Industry Case: Title]{.case-title}`）
+- 术语首现标英文；核尺寸等"尺寸"符号大写（$K$），求和/运行下标小写（$k,l$）
+- 图片路径：`figures/<章名>/x.png`（项目内相对路径，构建脚本负责同步）
+- 引用进 `references/all.bib`（会议论文用 @inproceedings + booktitle）
+
+## 双语规则
+- 中文先行；en 文件名、全部 `{#sec-*}`/`{#fig-*}` 锚、图路径、公式与 zh 逐一相同
+- en 中不得残留 CJK 字符（用 `Select-String -Pattern '[一-鿿]'` 自查）
+
+## C++ 示例工程
+- 目录 `code/<章名>/{main.cpp, build.ps1}`，复用 `code/common/sci_env.ps1`
+- PS1 文件必须 UTF-8 带 BOM；main.cpp 用 /utf-8 编译可含中文注释
+- SciROI 用 Gen* 方法（GenRect1/GenCircle/GenTorus...），非 const 引用参数需具名变量
+- 所有 SDK 返回码与 SaveImage 返回值必须检查
+- 固定随机种子保证可复现；重跑后 PNG 字节级差异属 SDK 编码噪声，`git restore figures` 即可
+- 已知 SDK 缺陷：FitLine fitMethod=1（Huber）的 dstRMSE 输出 NaN——自算内点 RMSE
+
+## 验证门槛（每章完成时）
+- `pwsh scripts/build-zh.ps1` 与 `build-en.ps1` 全绿（HTML+PDF）
+- 渲染无缺图/缺引用警告、无 "?@" 残留
+- `code/<章名>/build.ps1` 可重复运行成功

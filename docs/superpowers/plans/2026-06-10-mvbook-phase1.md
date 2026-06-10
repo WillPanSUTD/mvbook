@@ -897,3 +897,12 @@ Expected: 4 个产物（zh/en × HTML/PDF）全部成功，无 unresolved crossr
 git -C E:\openSourceProject\mvbook add -A
 git -C E:\openSourceProject\mvbook commit -m "chore: phase 1 complete - bilingual skeleton + two sample chapters"
 ```
+
+
+---
+
+## 执行后记（Phase 2 计划者请读）
+
+1. 图片引用约定已变更：章节内用项目内路径 `figures/<章名>/x.png`（非计划正文中的 `../figures/`）；构建脚本先运行 `scripts/sync-figures.ps1` 把根目录 `figures/` 镜像进 `zh/figures/`、`en/figures/`（两者已 gitignore）。
+2. Task 9 预期中"用 SDK dstRMSE 对比 LSQ/Huber"不可行：该版本 SDK 在 fitMethod=1（Huber）时 dstRMSE 输出 NaN。实际做法：从 FitLine 的距离数组输出自算统一内点 RMSE（|d|≤5px），并在 LSQ 侧用 rejectRatio=1/rejectDist=20 关闭剔除以展示拉偏。见 `code/geometric_primitives/main.cpp` 与第 14 章正文。
+3. 其他坑：SciROI 用 Gen* 系列方法；PS1 文件必须 UTF-8 带 BOM；SDK PNG 编码字节级不确定（重跑后 `git restore figures`）；MiKTeX 默认包仓库不可达会让 xelatex 挂死，本机已切换 TUNA 镜像并开 AutoInstall。

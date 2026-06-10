@@ -9,3 +9,5 @@
 | $\sigma$ | Gaussian standard deviation or noise standard deviation (depending on context) |
 | $\mathbf{x} = (x, y)^\top$ | Continuous coordinate point |
 | $\theta$ | Angle (degrees or radians, stated by context) |
+| $K$ | Kernel/window size (e.g., $K\times K$) |
+| $\kappa$ | Knee threshold of the Huber weight |
