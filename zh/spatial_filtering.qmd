@@ -5,11 +5,11 @@
 本章使用一幅合成的测试场景来贯穿所有实验：均匀的亮背景上有一个暗矩形（提供阶跃边缘），上方还有一条仅 2 个像素宽的细亮线（模拟细小结构，例如一道划痕或一根引线）。@fig-sf-noise 展示了原始场景，以及叠加两种典型噪声后的样子。
 
 ::: {layout-ncol=3 #fig-sf-noise}
-![原始场景](../figures/spatial_filtering/clean.png){#fig-sf-noise-a}
+![原始场景](figures/spatial_filtering/clean.png){#fig-sf-noise-a}
 
-![高斯噪声](../figures/spatial_filtering/noisy_gauss.png){#fig-sf-noise-b}
+![高斯噪声](figures/spatial_filtering/noisy_gauss.png){#fig-sf-noise-b}
 
-![椒盐噪声](../figures/spatial_filtering/noisy_sp.png){#fig-sf-noise-c}
+![椒盐噪声](figures/spatial_filtering/noisy_sp.png){#fig-sf-noise-c}
 
 合成测试场景及两种典型噪声。(a) 干净场景：亮背景、暗矩形与一条 2 px 宽的细亮线；(b) 叠加标准差 $\sigma=18$ 的高斯噪声，整幅图像呈现细密的颗粒感；(c) 叠加 4% 的椒盐噪声，散布着孤立的纯黑与纯白坏点，其余像素完好。
 :::
@@ -97,13 +97,13 @@ $$
 现在让四种滤波器同台竞技。先看高斯噪声（@fig-sf-noise (b)）下的表现，四种滤波结果见 @fig-sf-gnoise。
 
 ::: {layout-ncol=2 #fig-sf-gnoise}
-![5×5 均值滤波](../figures/spatial_filtering/gnoise_mean5.png){#fig-sf-gnoise-a}
+![5×5 均值滤波](figures/spatial_filtering/gnoise_mean5.png){#fig-sf-gnoise-a}
 
-![5×5 高斯滤波（$\sigma=1.2$）](../figures/spatial_filtering/gnoise_gauss5.png){#fig-sf-gnoise-b}
+![5×5 高斯滤波（$\sigma=1.2$）](figures/spatial_filtering/gnoise_gauss5.png){#fig-sf-gnoise-b}
 
-![5×5 中值滤波](../figures/spatial_filtering/gnoise_median5.png){#fig-sf-gnoise-c}
+![5×5 中值滤波](figures/spatial_filtering/gnoise_median5.png){#fig-sf-gnoise-c}
 
-![双边滤波（$d=9$, $\sigma_s=3$, $\sigma_r=30$）](../figures/spatial_filtering/gnoise_bilateral.png){#fig-sf-gnoise-d}
+![双边滤波（$d=9$, $\sigma_s=3$, $\sigma_r=30$）](figures/spatial_filtering/gnoise_bilateral.png){#fig-sf-gnoise-d}
 
 高斯噪声图像经四种滤波器处理的结果。均值与高斯滤波有效压噪但边缘和细线均被钝化；中值滤波保住了矩形边缘，细亮线却几乎消失；双边滤波在压噪的同时把阶跃边缘和细亮线都保得最好。
 :::
@@ -113,13 +113,13 @@ $$
 换成椒盐噪声（@fig-sf-noise (c)），结论几乎完全反转，见 @fig-sf-spnoise。
 
 ::: {layout-ncol=2 #fig-sf-spnoise}
-![5×5 均值滤波](../figures/spatial_filtering/spnoise_mean5.png){#fig-sf-spnoise-a}
+![5×5 均值滤波](figures/spatial_filtering/spnoise_mean5.png){#fig-sf-spnoise-a}
 
-![5×5 高斯滤波（$\sigma=1.2$）](../figures/spatial_filtering/spnoise_gauss5.png){#fig-sf-spnoise-b}
+![5×5 高斯滤波（$\sigma=1.2$）](figures/spatial_filtering/spnoise_gauss5.png){#fig-sf-spnoise-b}
 
-![5×5 中值滤波](../figures/spatial_filtering/spnoise_median5.png){#fig-sf-spnoise-c}
+![5×5 中值滤波](figures/spatial_filtering/spnoise_median5.png){#fig-sf-spnoise-c}
 
-![双边滤波（$d=9$, $\sigma_s=3$, $\sigma_r=30$）](../figures/spatial_filtering/spnoise_bilateral.png){#fig-sf-spnoise-d}
+![双边滤波（$d=9$, $\sigma_s=3$, $\sigma_r=30$）](figures/spatial_filtering/spnoise_bilateral.png){#fig-sf-spnoise-d}
 
 椒盐噪声图像经四种滤波器处理的结果。均值与高斯滤波把脉冲"抹开"成灰斑；中值滤波几乎完全清除了椒盐噪声、边缘依旧锐利，但细亮线也被一并清除；双边滤波对椒盐噪声几乎无效，孤立坏点被当作"边缘"保护了下来。
 :::

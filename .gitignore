@@ -8,3 +8,5 @@
 *.ilk
 /code/**/out/
 index_files/
+/zh/figures/
+/en/figures/
