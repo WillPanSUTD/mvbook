@@ -46,6 +46,7 @@ static void drawCross(std::vector<unsigned char>& buf, double x, double y, unsig
 static void saveImg(std::vector<unsigned char> base, const char* name) {
     SciImage img(base.data(), W, H, W, 1, SCI_IMAGE_8U);
     char path[512];
+    // 假定从 code/<章名>/ 运行：向上两级到仓库根
     std::snprintf(path, sizeof(path), "..\\..\\figures\\geometric_primitives\\%s.png", name);
     if (!img.SaveImage(path)) { std::printf("save %s failed\n", name); std::exit(2); }
 }
@@ -57,7 +58,7 @@ static void saveWithPoints(std::vector<unsigned char> base, SciPointArray& pts,
 }
 
 // 内点 RMSE：只统计到拟合直线距离不超过 thr 的点（统一规则，便于公平比较两种拟合）
-static double inlierRMSE(SciVarArray& dist, double thr) {
+static double inlierRMSE(const SciVarArray& dist, double thr) {
     double s = 0; int n = 0;
     for (int i = 0; i < dist.Length(); ++i) {
         double d = dist[i].D();
@@ -92,7 +93,7 @@ int main() {
     float rmseLSQ = 0, rmseHuber = 0;
     SciVarArray distLSQ, distHuber;
     rc = lineLoc.FitLine(edgePts, /*fitMethod LSQ*/ 0, 1, 20, 0, 0, &lineLSQ, &rmseLSQ, &distLSQ);
-    std::printf("FitLine LSQ rc=%ld (SDK RMSE=%.3f)\n", rc, rmseLSQ);
+    std::printf("FitLine LSQ rc=%ld (SDK RMSE=%.3f)\n", rc, rmseLSQ); // SDK 值为全点 RMSE（含毛刺离群点），对比用下方内点 RMSE
     if (rc != 0) return 1;
     // Huber 加权：注意当前版本 SDK 在 fitMethod=1 时 dstRMSE 输出 NaN（SDK 缺陷），
     // 故两种拟合统一改用 dstPtPositionArr（各点到拟合线的距离）手工计算内点 RMSE
@@ -106,6 +107,7 @@ int main() {
     // --- 找圆：圆形 ROI 罩住孔 ---
     SciROI circleROI;
     SciPoint center(430, 240);
+    // ROI 半径 = expectRadius + radiusRange = 70 + 25
     circleROI.GenCircle(center, 95);
     SCIMV::SciSvEllipseLocator circleLoc;
     SciOverlay circleShape;
