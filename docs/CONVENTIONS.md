@@ -46,6 +46,10 @@
 - FitLine 的 dstPtPositionArr 不是到返回直线的带符号垂距（直线度需自算 devToLine）
 - MeasureColor colorSpace=0 返回 R,G,B 序（与存储 BGR 相反）；HSV 色相为 deg×256/360（红色环绕到 256.0）
 - PitchMeasurer 的 edgePos 数组每条边输出 2 个端点（带上下端，交错排列）；pitchArr 为 N-1 项
+- ContrastContour 仅 outputMode=0 的标量输出可靠（mode=3 的 maxOff/results 为垃圾）；avgPointsOffset 不可靠需自算；allPointsOffset 各模式均完整；配准参考点应来自外部定位（用各自重心会把缺陷引起的重心漂移烘进偏差）
+- SampleContour 的 method 0/3 是上采样，method=1 才是目标点数降采样
+- VariationModel：CompareModel 的 minLength 必须 ≥1（0 报 120001014）、四个输出都必须非 NULL（NULL 崩溃 0xC0000005）；TrainModel 的 8U 上下限量化跨运行非确定（紧阈值下计数漂移）——阈值扫描实验用手写 mean±max(abs,k·σ) 模型
+- 部分 SDK 头文件无条件 #define DLL_EXPORTS（SciSvContourOperation/ContourContrast/BlobAnalysis 等）——include 顺序放在 dllimport 风格头之后即可正常链接
 
 ## 验证门槛（每章完成时）
 - `pwsh scripts/build-zh.ps1` 与 `build-en.ps1` 全绿（HTML+PDF）
