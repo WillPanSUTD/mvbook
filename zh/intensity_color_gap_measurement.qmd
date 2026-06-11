@@ -73,13 +73,14 @@ SCIMV::SciSvIntensityMeasurement im;
 SciROI roi;
 SciPoint ctr(LED_CX[k], LED_CY);
 roi.GenCircle(ctr, 24.0);                       // 圆形 ROI，半径 24
-double avg, sd, mn, mx, med, total;
+double avg, sd, mn, mx, med, pixelTotal;
 long rc = im.MeasureIntensity(img, roi, /*lower*/0, /*upper*/255,
                               NULL, &avg, &sd, &mn, &mx, &med,
-                              NULL, &total, NULL, NULL);
+                              NULL, &pixelTotal, NULL, NULL);
+// pixelTotal：SDK 输出，实测 3324，并非 ROI 几何像素数 ~1810——语义存疑，工程中勿当面积用
 ```
 
-`lower/upper` 是参与统计的灰度门限（0..255 即全部像素），可用来排除过曝点；输出依次为均值、标准差、最小、最大、中位数与像素计数，不需要的输出传 `NULL` 即可。
+`lower/upper` 是参与统计的灰度门限（0..255 即全部像素），可用来排除过曝点；输出依次为均值、标准差、最小、最大、中位数与 `pixelTotal`（SDK 输出，实测 3324，并非 ROI 几何像素数 ~1810——语义存疑，工程中勿当面积用），不需要的输出传 `NULL` 即可。
 
 颜色测量（注意两次调用的 ROI 须用不同变量——参数为非 const 引用）：
 
