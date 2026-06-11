@@ -1,5 +1,163 @@
 # 3D Inspection {#sec-3d_inspection}
 
-::: {.callout-note}
-This chapter has not been written yet. See the design document for planned content.
+The inspection part (Part VI, where @sec-defect_detection lives) hammered the paradigm of defect detection into a single sentence: **a defect is a deviation from "normal"** — first define the one and only normal, then quantify the endlessly varied deviation. The stage there was a 2D grayscale image, where both normal and deviation were written into pixel brightness. This chapter carries the same paradigm into three dimensions: the object under test is no longer a grayscale image but a **height map (range image)** — each pixel stores not brightness but the true height (mm) of the object's surface at that point. Not a word of the paradigm changes, yet the dimensionality does: in 3D a defect acquires, for the first time, **height, volume, and variance** — quantities that 2D grayscale simply cannot see. An ink blot 25 gray levels darker than its background can only be told apart in 2D through contrast; but a bump 0.2 mm tall is, in 3D, 0.2 mm — no more, no less. Dimension equals physical quantity, and this is the deepest dividend of 3D inspection over 2D, the thread that runs through this entire chapter.
+
+This chapter runs all its experiments on one synthetic "coated plate" inspection task (@fig-3i-surface): a 320×240 height map, lateral resolution 0.1 mm/px (a 32 mm×24 mm field of view), nominally flat with a base height of 5.0 mm, overlaid with height noise of $\sigma=0.02$ mm. Seven defects are implanted into the plate, deliberately spanning three radically different kinds of "deviation": three **bumps**, in a size sequence of 0.2 / 0.5 / 1.0 mm and laid out collinearly (reserving a straight line for the later cross-section); two **dents** −0.3 mm deep; one scratch-like groove −0.4 mm deep; and one **density/concentration defect** — not a bump or a pit but a patch of locally anomalous microscopic roughness (a texture anomaly), its mean height all but indistinguishable from the background, only the surface has gone "fuzzy." @fig-3i-surface spreads the differences out at a glance with a jet height encoding: the three bumps shade from cyan to red by height, the two dents and the scratch appear deep blue (below the base), and the speckled, "gritty" patch at the center is the density defect — mean near zero, perceptible only through texture.
+
+![Coated-plate height map (320×240, jet height encoding). Three bumps (0.2/0.5/1.0 mm) shade from cyan to red by height and lie collinearly; the two deep-blue disks at lower left are −0.3 mm dents, the diagonal line at the bottom is a −0.4 mm scratch; the speckled square at the center is the density/concentration defect (a local roughness anomaly) with mean ≈0. The global noise is $\sigma=0.02$ mm.](figures/3d_inspection/surface_3d.png){#fig-3i-surface}
+
+::: {.column-margin}
+A height map is also called 2.5D data: it stores a single-valued height $z(x,y)$ on a regular $x,y$ grid, sitting between a 2D image (no height) and a full 3D point cloud (@sec-point_cloud_basics, where each point may have arbitrary $x,y,z$ and can express overhangs and closed surfaces). The native output of laser triangulation (@sec-laser_triangulation), structured light (@sec-structured_light), confocal, and similar devices is mostly exactly a height map — this chapter assumes it has already been produced and focuses on "once you have the height map, how do you judge defects."
 :::
+
+## 3D Blob Analysis {#sec-3i-blob}
+
+Two-dimensional blob analysis (@sec-blob_analysis) is a three-step pipeline of "threshold segmentation + connected components + feature measurement": binarize the image, then organize the heaps of white pixels into objects and measure them. The first tool of 3D inspection is almost its word-for-word counterpart, except the basis for segmentation switches from "grayscale over threshold" to "**height deviation** over threshold."
+
+Concretely, first estimate a **reference surface** — for a nominally flat plate, the whole-image height median is a robust baseline (the measured median reference surface is 4.9996 mm, agreeing with the true value of 5.0 mm; the median is immune to a handful of defect pixels). Then compute the per-pixel deviation $\Delta h(x,y)=h(x,y)-h_\text{ref}$; any pixel whose $|\Delta h|$ exceeds a tolerance $\tau$ is a "suspect pixel," and connected-component analysis over them makes each connected region a **3D blob**. The tolerance is set at $\tau=0.12$ mm (about 6 times the noise $\sigma$, an ample margin; the tuning logic is in @sec-3i-limit), and the minimum area at 20 px.
+
+What a 3D blob has beyond a 2D blob is precisely the new criteria that height brings. Besides the 2D suite of area, centroid, and bounding box, each blob also yields:
+
+- **Signed height deviation** — the sign of the mean $\Delta h$ within a blob directly distinguishes a **bump ($\Delta h>0$)** from a **dent ($\Delta h<0$)**, information a 2D binary image inherently throws away (a dark spot could be a pit or a stain, and grayscale cannot tell them apart);
+- **Maximum height (maxH)** — the peak of $|\Delta h|$ within a blob, corresponding to the "deepest/highest" point of the defect;
+- **Volume** — the integral of deviation over area within a blob, $V=\sum_{(x,y)\in\text{blob}}\Delta h(x,y)\cdot A_\text{px}$, where $A_\text{px}=0.1\times0.1=0.01$ mm² is the area of a single pixel. Volume is a pure physical quantity, in mm³, and answers directly "how much material does this bump stick out" — something a 2D area can never give.
+
+The experimental results are clean and decisive: the 6 geometric defects (three bumps, two dents, one scratch) are **all detected, 6/6, with not a single sign misjudged**. The measured maximum heights of the blobs are — bumps 0.252 / 0.550 / 1.062 mm, dents −0.361 / −0.351 mm, scratch −0.460 mm (the peaks slightly exceed the true magnitudes, because noise riding on top of a peak gets captured by an extremum statistic like maxH — the inherent bias of any single-point extremum); the 1.0 mm bump's volume is reported as 3.14 mm³. The most thought-provoking case is the density defect: its mean height ≈ the base, and **not a single pixel's $|\Delta h|$ crosses 0.12 mm**, so 3D blob analysis correctly **does not** flag it as a geometric blob — this is not a missed detection but "the right ruler measuring the wrong thing," and it only surfaces in @sec-3i-concentration. @fig-3i-defects draws the results back onto the height grayscale map: bumps in red boxes, dents and scratch in blue boxes (blue = below the base), the central rough patch sitting quietly with no box.
+
+![3D blob analysis results (height-grayscale base map). Red boxes = bumps ($\Delta h>0$), blue boxes = dents/scratch ($\Delta h<0$). All 6 geometric defects detected, every bump/dent sign correct; the central density defect, with mean height ≈ base and no pixel crossing the 0.12 mm threshold, is correctly not flagged as a geometric blob.](figures/3d_inspection/defects_3d.png){#fig-3i-defects}
+
+Here the fundamental advantage of 3D inspection emerges: **the criteria are closer to physical quantities**. 2D blobs classify by pixel-geometry quantities such as area and circularity, which shift with resolution and viewpoint; a 3D blob's height (mm) and volume (mm³) are calibrated true dimensions (exactly the "3D metrology gives physical units directly" stressed in @sec-3d_measurement). A line such as "bump height must not exceed 0.3 mm, volume must not exceed 1 mm³" can be written into the process specification verbatim, with no translation into pixels — the unification of dimensionality lets the rulebook and the algorithm speak the same language.
+
+::: {.column-margin}
+In practice a volume criterion is often more robust than a height criterion: a sharp tall burr (large height, small volume) and a shallow broad swelling (small height, large volume) usually carry different risks, and looking at maxH alone conflates them. Using height and volume as a **dual criterion** — "NG if height exceeds A or volume exceeds V" — fits the real question of "will this defect cause a failure" better than any single criterion.
+:::
+
+## Cross-Section Measurement {#sec-3i-profile}
+
+Blob analysis answers "where is the defect and how large its volume," but a production line often needs a sharper question still: along a **specified straight line**, what exactly does the surface height profile look like? This is **profile/cross-section measurement** — extract the height sequence along a line segment on the height map to obtain a one-dimensional profile curve. It is the caliper of the three-dimensional world (@sec-caliper_measurement): a caliper finds edges and measures distances along a search line on a grayscale image, while a cross-section reads heights and measures peaks and valleys along a line on a height map. The two are isomorphic — both reduce 2D/3D data along a line down to 1D, then resolve it with classical one-dimensional signal tools (peak finding, edge finding, width and height measurement).
+
+The experiment extracts a cross-section along the line $y=60$, which passes through the three bumps (@fig-3i-profile). The raw profile carries the $\sigma=0.02$ mm noise jitter; a 5-tap moving average is applied first to suppress it, then the peak height is taken in a neighborhood around each bump center. The measured peak heights against the true values are as follows:
+
+| Bump | True height | Measured peak | Error |
+|:---|---:|---:|---:|
+| bump_0.2 | 0.20 mm | 0.210 mm | +0.010 mm |
+| bump_0.5 | 0.50 mm | 0.528 mm | +0.028 mm |
+| bump_1.0 | 1.00 mm | 1.005 mm | +0.005 mm |
+
+: Cross-section peak heights versus true values (along $y=60$, peak taken after 5-tap smoothing) {#tbl-3i-profile}
+
+The maximum error is only **0.028 mm** — for a height map with $\sigma=0.02$ mm of noise, this magnitude is already approaching the noise floor itself. The three flat-topped peaks are clearly distinguishable in @fig-3i-profile: the curve rises from the baseline, plateaus, and falls back; the red peak markers land precisely at each summit, and the green dashed lines are the three true heights. Reading this figure shows the signal-to-noise relationship of 3D inspection at a glance — the 1.0 mm peak rises high, its signal far above the noise jitter; while the shortest 0.2 mm bump stands only a head above the noise undulation, and its relative error is also the largest (a +0.010 mm absolute error on 0.2 mm is 5%), precisely because it hugs the noise floor — which leads naturally into the detection limit of the next section.
+
+![Height profile along the line $y=60$ (black curve); the three flat-topped peaks correspond to the three bumps, the red peak markers sit at each summit, the green dashed lines are the true heights 0.2/0.5/1.0 mm. The shortest 0.2 mm peak stands only a head above the noise undulation — the cross-section peak-height maximum error is 0.028 mm, approaching the noise floor.](figures/3d_inspection/profile_section.png){#fig-3i-profile}
+
+The value of a cross-section is more than "measuring peak height." Once 2.5D data is reduced along a line back to 1D, the full suite of one-dimensional subpixel tools of @sec-geometric_primitives becomes available: parabolic fitting at a peak yields a subpixel peak position and height, an edge model measures step width and slope, and a line fit to a baseline segment estimates tilt. **The cross-section is the bridge connecting three-dimensional data with classical one-dimensional metrology tools** — it lets the calipers, edges, and fits accumulated over decades keep shining in 3D scenes, without having to reinvent a toolkit for the height map.
+
+::: {.column-margin}
+Where to draw the cross-section line is an engineering decision, not an algorithm problem. A section through the deepest part of a defect gives the maximum deviation, a section along a workpiece edge checks steps and edge collapse, a section perpendicular to a scratch measures groove depth and width. In practice one often first locates a defect centroid with the blobs of @sec-3i-blob, then automatically lays a section line (or a fan of them) at the centroid for fine measurement — the blob "finds it," the cross-section "measures it precisely," a division of labor identical to the 2D pattern of "blob to locate, then caliper to measure precisely."
+:::
+
+## Concentration/Density Defects: The Statistical Defect {#sec-3i-concentration}
+
+Up to here, the tools of the previous two sections have shared one implicit assumption: that the defect is **geometric** — it sits clearly above or below the reference surface somewhere, so a height threshold can catch it. But there is an entire class of defects that simply does not satisfy this assumption. This section is the central teaching point of the whole chapter: **some defects are not geometric but statistical.**
+
+The density defect on the coated plate is the exemplar. It models a local microscopic roughness anomaly — say, poor local atomization during spraying or uneven accumulation of coating particles, leaving a small patch of surface "fuzzy." In its height statistics, **the mean barely moves; what moves is the variance**: the measured mean $\Delta h$ over that region is +0.0017 mm, essentially zero — a pure height-threshold method (the 3D blob of @sec-3i-blob) is utterly blind to it, because not a single pixel's height crosses the 0.12 mm tolerance. The reason it is perceptible to the eye in @fig-3i-surface is not "high" or "low" but that patch of **speckled texture** out of step with the smooth surroundings.
+
+To catch a statistical defect, you must switch rulers — measure not height but **local variance**. The method slides a small window (7×7 in the experiment) and computes per pixel the local standard deviation $\sigma_\text{loc}(x,y)$ of the heights within the window; in smooth regions $\sigma_\text{loc}$ is just the global noise floor (≈0.02 mm), while in a rough region the extra microscopic undulation lifts $\sigma_\text{loc}$ markedly. Thresholding $\sigma_\text{loc}$ (0.035 mm in the experiment) segments out the rough region. @fig-3i-concentration is a heat map of local $\sigma_\text{loc}$, where the density-defect region lights up as a solid "filled" patch because of its high variance, in sharp contrast with the deep-blue smooth surroundings.
+
+There is one confounder that must be handled: **the step edges of geometric defects also produce high local variance** — at the steep edges of a bump, dent, or scratch the window straddles both "high" and "low" at once, and $\sigma_\text{loc}$ naturally spikes. In @fig-3i-concentration the edges of several geometric defects light up as "rings" (circular rings, a diagonal line) for exactly this reason. The standard remedy is a division of labor: dilate the geometric blobs already detected in @sec-3i-blob by a margin and **exclude** them, leaving the high-variance region that is "pure texture/density anomaly." After this treatment the experiment detects 1 texture component, with a bounding box [168,250]×[86,130] tightly matching the true box [170,248]×[88,128] — while that region's mean $\Delta h$ is only +0.0017 mm, ironclad proof that it is a statistical defect rather than a geometric one: the variance ruler measures it, the height ruler cannot.
+
+![Local height standard deviation $\sigma_\text{loc}$ heat map (7×7 window, jet encoding). The central density-defect region lights up as a solid filled patch because of its high variance; white box = true region, black box = detected box (the two coincide). The steep edges of geometric defects also produce high variance and light up as "rings" (circular rings, a diagonal line) — hence the need to dilate and exclude the geometric blobs first, leaving only the pure statistical defect.](figures/3d_inspection/concentration_map.png){#fig-3i-concentration}
+
+This echoes the texture features of @sec-shape_features (such as the GLCM gray-level co-occurrence matrix): when "what it looks like" cannot be described by single-point highs and lows but only by neighborhood statistics, the object of measurement is upgraded from "the value" to "the distribution of values." One sentence closes this section, and closes the methodology of the entire inspection part: **the definition of a defect determines what quantity you use to measure it.** Geometric defects call for height/volume, statistical defects for variance/texture; use the wrong ruler, and even the best algorithm merely computes a zero error precisely.
+
+::: {.column-margin}
+The name "concentration/density" comes from the SDK's module naming (concentration detection); in essence it is local statistical anomaly detection. The real-world defects it corresponds to in industry are wide-ranging: local polishing on a matte surface, uneven density in fabric, orange peel in coatings, local porosity in sintered parts — the common thread is a normal mean with an anomalous distribution. Modeling it separately from geometric defects is a lesson 3D surface inspection cannot get around.
+:::
+
+## Detection Limit and Tolerance {#sec-3i-limit}
+
+@sec-3i-profile already planted the seed: the shortest 0.2 mm bump hugs the noise floor. Put it next to the noise — signal 0.2 mm, noise $\sigma=0.02$ mm, **signal-to-noise ratio SNR = 10**. This number is the crux of detectability: the weaker a defect signal is relative to the noise floor, the harder it is to choose between "let no real defect slip" and "raise no false alarm on noise." This is the same problem as the "threshold dilemma" of @sec-defect_detection, only this time written in physical height.
+
+Sweeping the 3D blob's height tolerance $\tau$ across tight, default, and loose settings yields the following:
+
+| Tolerance | $\tau$ | Hits | Misses | False alarms |
+|:---|---:|:---:|:---:|:---:|
+| Tight | 0.05 mm | 6 | 0 | **3** |
+| Default | 0.12 mm | 6 | 0 | 0 |
+| Loose | 0.25 mm | 5 | **1** | 0 |
+
+: Detection limit under three height-tolerance settings (6 geometric defects) {#tbl-3i-limit}
+
+The two bold numbers are the dilemma of the 3D detection limit. The **tight setting** (0.05 mm, only 2.5 times the noise $\sigma$) detects all 6 real defects, at the cost of **3 false alarms** — the tolerance hugs the tail of the noise, and isolated noise spikes together with the local undulation of the rough-texture region cross the line in patches. The **loose setting** (0.25 mm) gives a clean frame and zero false alarms, but **misses the shallowest 0.2 mm bump** — its peak height is swallowed outright by the 0.25 mm tolerance. @fig-3i-limit puts the two ends side by side: in the left image (tight) all six defects are marked, but stray mismarks crop up around the density-defect region and the noise; in the right image (loose) there are only five boxes, and where the 0.2 mm bump sits there is a blank — the defect is right there, and the threshold looks straight past it. The default setting of 0.12 mm (6 times $\sigma$) falls exactly in the working window between the two horns of the dilemma: 6/6 hits, 0 misses, 0 false alarms.
+
+![Detection limit: comparison of tight/loose tolerance settings (defects marked in red overlaid on the height grayscale map). Left: the tight setting $\tau=0.05$ mm detects all, but false alarms crop up at the noise and rough region; right: the loose setting $\tau=0.25$ mm gives a clean frame but misses the shallowest 0.2 mm bump (a blank at the upper left). The default setting 0.12 mm falls in the working window between the two.](figures/3d_inspection/detection_limit.png){#fig-3i-limit}
+
+The tuning method continues the "squeeze from both ends" of @sec-defect_detection: on a set of **good samples**, tighten the tolerance until false alarms are pressed to 0 (or the permitted PPM) to get the lower bound; then verify detection with the **shallowest known real defect** to get the upper bound; the working window lies between the two. If the window does not exist — the shallowest defect and the noise floor are inseparable in height — what should change is not the threshold but the acquisition scheme: a sensor with higher Z resolution, multiple-scan averaging to suppress noise, or a changed projection angle to make the defect signal stronger (the sensor selection of @sec-3d_imaging_overview exists precisely to pry this window open).
+
+But on this dilemma 3D inspection holds a card that 2D does not: **the tolerance can be set in physical units (mm)**. A 2D grayscale threshold's "30 gray levels" is a relative quantity that drifts with illumination, exposure, and lens — today's 30 may not be 30 tomorrow; whereas the 3D height noise floor corresponds directly to physical height, and "tolerance 0.12 mm" is an absolute process quantity reproducible across devices. This makes 3D threshold tuning steadier and more portable than 2D — the physicality of dimension is, once again, a dividend of 3D over 2D.
+
+::: {.column-margin}
+The number SNR=10 gives not only "how hard to detect" but also "how much to trust." Even with the default setting catching the 0.2 mm bump, its measured maxH of 0.252 mm (@sec-3i-blob) is 26% high relative to the true value — the peak-top noise was eaten into by the extremum statistic. For a weak-signal defect, "detected" and "measured accurately" are two different things: raising an alarm is not the same as measuring right, and the closer to the noise floor, the more a measured value must be taken with a discount.
+:::
+
+## SciVision Implementation {#sec-3i-scivision}
+
+This chapter records faithfully the measured state of three SciVision 3D inspection modules on this machine — itself the book's last practice of its methodology: **every promise of a commercial library must pass a golden experiment.**
+
+```cpp
+// Data bridge: height map (mm, double) → SciRangeImage (ushort counts + Z resolution)
+std::vector<unsigned short> u = toCounts(h);   // quantize h/RESZ, RESZ=0.001mm/count
+SciRangeImage ri(u.data(), W, H, W * sizeof(unsigned short), SCI_DATA_USHORT,
+                 1.0, 65535.0, /*resZ*/0.001, /*offsetZ*/0.0,
+                 /*resX*/0.1, 0.0, /*resY*/0.1, 0.0);
+
+// ① 3D Blob: connected-component analysis by height-deviation threshold (measured inert: rc=0 but blobs=0)
+SciVector3d pp(0,0,(float)BASE), pn(0,0,1);  Sci3DPlane base(pp, pn);
+SciVarArray lo, hi /*...*/;  lo.Append(SciVar(BASE + 0.12));  // height upper threshold
+SCIMV::SciSv3DBlobAnalysis ba;  SciRegionArray blobs;  SciMatrix res;
+long rc = ba.BlobAnalysis3D(ri, roi, base, lo, hi, mn, mx, ft, rt,
+                            false, false, &blobs, &res);  // rc=0, blobs.Length()==0
+
+// ② Concentration/density detection (measured inert: rc=0 but dst is a 0×0 empty image)
+SCIMV::Sci3DConcentrationDetection cd;  SciRangeImage diff;  SciImage dst;  SciRegion reg;
+rc = cd.DetectConcentration(ri, roi, 0.035, 9,
+         SCI_CONCENTRATION_FILTER_MEAN, 4, 4, &diff, &dst, &reg);  // dst 0×0
+
+// ③ Cross-section measurement (measured working! extracts height data along a line)
+SciROI line;  line.GenLine(SciPoint(20,60), SciPoint(300,60));
+SCIMV::SciSv3DProfileMeasure pm;  SciFloatArray wz; /* ... */
+rc = pm.ExtractData(ri, line, shield, 0, 0, &wxy, &ixy, &wz, NULL, &idxZ, &dist, NULL);
+// rc=0, wz.Length()==281, Z∈[4.945,6.051]mm —— the 1.0mm bump recovers a peak of 1.051mm
+```
+
+The measured conclusions are clear-cut: `SciSv3DBlobAnalysis::BlobAnalysis3D` and `Sci3DConcentrationDetection::DetectConcentration` are both **inert** — the return code is `rc=0` (nominal success), but the former's `blobs` has length 0 and the latter's `dst` is a 0×0 empty image, with no actual output whatsoever. This matches the "silent no-output" signature of several 3D modules in Part IX, so this chapter's main algorithms are all hand-written fallbacks: height-deviation connected-component analysis (@sec-3i-blob) and local-variance detection (@sec-3i-concentration). The only **working** one is `SciSv3DProfileMeasure::ExtractData` — it returns 281 sample points along the specified line segment, with a Z range of [4.945, 6.051] mm, recovering a peak height of 1.051 mm on the 1.0 mm bump, consistent in magnitude with the hand-written cross-section (@tbl-3i-profile's 1.005 mm; the SDK takes the raw peak, the hand-written version the smoothed peak). This is the only 3D inspection primitive among the three modules that can be used directly in production.
+
+To isolate the inert/crash risk, all three SDK modules are invoked through a **subprocess probe** — the main flow first `system()`s a subprocess to run the probe and records its return and output, then proceeds with the hand-written algorithm, so that no SDK anomaly can drag down the main flow. This engineering posture is itself a conclusion: **the SDK maturity of current 3D inspection is markedly below that of 2D**, and most inspection operators still need to be self-developed. This is no surprise — 3D inspection is the youngest piece of machine vision, and a standardized operator library is still taking shape. For an engineer, this means a 3D inspection project must budget more for in-house development and write "verify every SDK operator by measurement, one by one" into the development process, rather than assuming them usable by default.
+
+::: {.column-margin}
+Why is the cross-section working while the blob and concentration are inert? A reasonable guess: the cross-section is merely "read along a line + interpolate," stateless and with no external resource dependency; whereas the blob and concentration involve internal pipelines of segmentation and filtering, sharing the "Directory does not exist." resource-missing signature with several 3D modules on this machine (see the Part IX measurement records throughout the book). Whatever the root cause, the engineering response is the same — measurement is the arbiter, and inert means self-develop.
+:::
+
+::: {.industry-case}
+[Industry Case: Micro-Leak Risk on Sealing Surfaces]{.case-title}
+
+A battery-pack housing's sealing surface is inspected in 3D with a laser-triangulation sensor. Individual bumps, pits, and indentations are easy to judge — geometric blobs (@sec-3i-blob) catch them one for one by height/volume. Yet the downstream air-tightness test still leaked occasionally, and the traced-back sealing surfaces were all height-conforming. The culprit turned out to be local microscopic roughness: the sealant surface had gone fuzzy from poor atomization, its mean height no different from the surroundings, so a **pure height threshold was totally blind** and the geometric blobs reported nothing. After adding local-variance detection (@sec-3i-concentration), this kind of statistical defect became detectable. The difficulty lies in distinguishing "normal process texture" (the microscopic undulation a sealing surface inherently has) from "abnormal roughness" — a variance baseline computed statistically from good samples, then a threshold set at $k\sigma$, with the logic descending directly from the variation model of @sec-defect_detection. The lesson: **3D inspection must keep both a geometric criterion (height/volume) and a statistical criterion (variance/roughness) ready** — the physical nature of a defect decides which ruler to use, and skimping on one means missing an entire class of defects.
+:::
+
+## Summary {#sec-3i-summary}
+
+- **3D inspection follows the "defect = deviation from normal" paradigm (@sec-defect_detection), but with dimensionality upgraded to physical quantities**: in 3D a defect acquires height (mm), volume (mm³), and variance — dimensions invisible to 2D grayscale — and for the first time the rulebook and the algorithm speak the same language.
+- **3D blob analysis = height-deviation threshold + connected components + physical features** (the 3D counterpart of @sec-blob_analysis): signed deviation distinguishes bump from dent, maxH gives the peak, volume gives the integral (measured 6/6 detected, all signs correct, the 1.0 mm bump volume 3.14 mm³); the height/volume dual criterion fits the nature of failure better than any single criterion.
+- **Cross-section measurement is the caliper of 3D** (@sec-caliper_measurement): reduce 2.5D down to 1D along a line and reuse the classical one-dimensional subpixel tools (@sec-geometric_primitives); measured peak heights 0.210/0.528/1.005 mm against true 0.2/0.5/1.0, maximum error 0.028 mm approaching the noise floor.
+- **A statistical defect needs a statistical ruler**: a density/concentration defect has mean ≈0 (measured +0.0017 mm) and is totally invisible to a pure height threshold; it must be caught by local-variance detection (echoing the texture features of @sec-shape_features) — the definition of a defect determines what quantity you use to measure it.
+- **The detection limit is an SNR dilemma**: a 0.2 mm bump against $\sigma=0.02$ mm is SNR=10, with the tight setting giving 3 false alarms, the loose setting 1 miss, the default setting 6/6/0; tune by squeezing from both ends — good parts to press down false alarms, the shallowest defect to verify detection — and a 3D tolerance can be set in physical units (mm), steadier and more portable than a 2D grayscale threshold.
+
+For a more systematic treatment of industrial 3D surface inspection (including defect taxonomy and texture and statistical models), read further in the book by Steger et al. [@Steger2018].
+
+---
+
+And here, at this point, the book's forty-two chapters close their last page. We set out from the digital image of Chapter 1 — light sampled by a sensor into a grid of gray levels (@sec-digital_images) — and arrive at this final chapter's 3D inspection, where an algorithm judges, on physical height, whether a coating is acceptable. Spread out in between is machine vision's complete engineering chain: imaging sets the ceiling on information, and contrast that light could not bring out, no algorithm however strong can conjure; preprocessing paves the way for every step that follows; localization, measurement, inspection, and recognition each do their part, translating pixels layer by layer into "what it is, where it is, how big it is, whether it passes"; and from 2D to 3D adds yet another dimension to all of this, giving defects a height and a volume, and measurement a real millimeter.
+
+But if only one sentence were to be kept from these forty-two chapters, it would not be any specific algorithm. Otsu will be replaced by a better thresholding method, the hand-written connected components by a faster implementation, today's inert SDK perhaps fixed tomorrow. What truly runs through the whole book, and is worth taking with you, is a set of **engineering methodology**: **understand the physics** — know how light, lens, and sensor decide what you can see; **quantify the error** — every number deserves an error bar, and a 0.028 mm error is more honest than the three words "measured accurately"; **face the failure boundary honestly** — the SNR=10 weak signal, the blind zone across an edge, the inert commercial library: writing them down as they are is a hundred times more useful than covering them up; and **verify everything by experiment** — including, and especially, verifying the commercial library you depend on, because the documentation is a promise, and only a controlled experiment against known ground truth is the behavior. This methodology belongs to neither 2D nor 3D, to no single SDK or vendor; it belongs to every engineer who must make algorithms render trustworthy judgments, day after day, on a real production line.
+
+Algorithms will be replaced; methodology endures. May you carry it, and go see a wider world.
