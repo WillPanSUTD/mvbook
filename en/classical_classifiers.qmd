@@ -1,5 +1,127 @@
 # Classical Classifiers {#sec-classical_classifiers}
 
-::: {.callout-note}
-This chapter has not been written yet. See the design document for planned content.
+Throughout the recognition part of this book we have, in fact, been doing classification all along — only in increasingly free forms. Barcode recognition is essentially "table lookup": the symbology pre-encodes the answer into black-and-white bars and spaces, and the algorithm merely decodes; OCR widens the scope to a few dozen character classes, but the character set is known and closed. This chapter faces the general classification problem itself: given a target, decide which of the predefined classes it belongs to — is that blemish on a tablet a black dot, a fiber, or a clump of debris? Problems like this have no encoding rules to lean on; statistical regularities can only be learned from samples. Before deep learning swept through the vision field, **k-nearest neighbors (KNN)**, the **multilayer perceptron (MLP)**, and the **support vector machine (SVM)** were the "big three" of pattern recognition; to this day, in industrial tasks with low feature dimensionality, small sample sizes, and a need for interpretability, they remain the kings of cost-effectiveness — training takes seconds, prediction takes microseconds, no GPU is required, and when a misclassification occurs you can trace the cause. This chapter threads a foreign-object sorting task through all three classifiers: distinguishing three kinds of dark targets on a bright background — round dots, elongated fibers, and irregular clusters — as shown in the first three rows of @fig-cc2-samples; the "fat capsules" in the fourth row are deliberately manufactured borderline samples, which we save for making trouble later.
+
+![Sample images for the three-class task. The first three rows are dots, fibers, and clusters (the first 10 of 60 samples per class, 96×96 grayscale images with $\sigma=5$ Gaussian noise added); the fourth row contains 10 "fat capsule" borderline samples deliberately placed between dots and fibers.](figures/classical_classifiers/samples.png){#fig-cc2-samples}
+
+## Feature Space and Separability {#sec-cc2-features}
+
+Classifiers do not consume images directly. The first step is to turn each image into a **feature vector**: after threshold segmentation yields the target region, the region features introduced in @sec-blob_analysis compress it into 4 numbers — area, anisometry, circularity, and compactness. Each sample thus becomes a point in a four-dimensional **feature space**, and "classification" becomes the geometric problem of carving up territory in this space.
+
+@fig-cc2-space projects the dataset onto the anisometry × circularity plane. The layout of the three classes is plain at a glance: the fibers (crosses) hang alone in the lower right — anisometry 7.15–18.0, circularity a mere 0.07–0.15, neighbors to no one; the dots (filled disks) and clusters (hollow squares), by contrast, crowd together in the upper left — the dots' anisometry range of 1.00–1.48 almost coincides with the clusters' 1.09–2.17, and their circularity intervals (0.50–0.79 versus 0.41–0.68) overlap over a wide stretch. On these two dimensions alone, no classifier whatsoever could pull them apart. The rescue comes from the other two dimensions: dot area runs 54–340, cluster area 373–807 — one clean cut; compactness (0.90–1.09 versus 1.17–1.66) is just as cleanly divided. The gray diamonds are those 10 borderline capsules, with anisometry 3.33–5.16, perched squarely in the vacuum zone between dots and fibers.
+
+![Feature-space scatter plot (horizontal axis anisometry, vertical axis circularity). Filled disks = dots, crosses = fibers, hollow squares = clusters, gray diamonds = borderline capsules. The fibers own the lower right; the dots and clusters overlap in this two-dimensional projection and can only be separated with the help of area and compactness.](figures/classical_classifiers/feature_space.png){#fig-cc2-space}
+
+This figure delivers the first — and possibly the most important — conclusion of this chapter: **separability depends first on feature selection, and only then on the classifier**. With the right features, the three classes sit far apart in four-dimensional space and even the plainest classifier gets everything right; with the wrong features — say, only the first two dimensions — the most ingenious model has nothing to work with. When troubleshooting poor classification results in engineering practice, you should first plot the feature scatter and check separability, rather than rushing to swap models and tune parameters.
+
+::: {.column-margin}
+The division of labor between feature engineering and end-to-end learning: deep networks hand "feature extraction" over to learning as well, at the cost of needing large amounts of labeled data; classical classifiers hand the features to domain knowledge (shape, texture, color statistics), leaving learning responsible only for drawing boundaries in a low-dimensional space. Industrial tasks often have few samples but well-understood mechanisms — landing squarely in the latter's comfort zone.
 :::
+
+## The Geometry of Three Classifiers {#sec-cc2-geometry}
+
+All three classifiers learn a mapping from vectors to classes in feature space, $f:\mathbb{R}^4 \to \{\text{dot},\text{fiber},\text{cluster}\}$, but their "worldviews" could hardly differ more.
+
+**KNN does not learn; it memorizes.** The training phase merely stores all the samples (in practice building a kd-tree to speed up retrieval); at prediction time it finds the $K$ training samples nearest to the query point and lets them vote. Its decisions are entirely **local**: the boundary is determined by the positions of a handful of samples, and if the samples carry noise, the boundary turns mottled and jagged along with them. Its strengths spring from the same source — zero training cost, instant effect when samples are added or removed, and every verdict can point to "which neighbors cast the votes." Since the features differ wildly in scale (area in the hundreds, circularity below 1), the data must be normalized before distance computation, or the area dimension alone will dominate the distance.
+
+**The MLP learns a smooth function.** The input layer's 4 nodes correspond to the features, the hidden layer applies a nonlinear transformation, and the output layer's 3 nodes, after normalization, give a **soft score** for each class, with the maximum taken as the verdict. Training fits iteratively via backpropagation — it is the only one of the three that has to "learn slowly." Its decisions are **global**: all training samples jointly shape one continuous surface, individual noisy samples get averaged away, and the boundary is therefore smooth. The price is randomness in training, a hidden-layer size that must be specified by hand, and the fact that the soft scores are merely a byproduct of curve fitting, not calibrated probabilities — a point illustrated with a concrete example later.
+
+**The SVM cares only about the vicinity of the boundary.** It seeks the hyperplane that separates two classes with the maximum **margin**; the hyperplane is determined solely by the few **support vectors** hugging the margin — no matter how many samples sit farther away, they play no part. Combined with the **kernel trick** — this chapter uses the radial basis function (RBF) kernel — it can draw a linear boundary in an implicit high-dimensional space, which becomes a curved boundary back in the original space. The decision function takes the form
+
+$$
+f(\mathbf{x}) = \operatorname{sign}\Big(\sum_{i} \alpha_i y_i\, k(\mathbf{x}_i, \mathbf{x}) + b\Big),
+$$
+
+where the sum runs only over the support vectors. Multiclass classification is assembled from multiple two-class decisions.
+
+::: {.column-margin}
+The choice of $K$ is KNN's only hyperparameter: $K=1$ gives the most fragmented boundary and the highest noise sensitivity; as $K$ grows the boundary smooths out, but small classes get "drowned" by large ones. This chapter uses $K=3$ — enough for an actual vote (so a single noisy neighbor cannot decide alone), yet not so large as to flatten the local structure at a scale of 40 samples per class.
+:::
+
+The three worldviews projected onto a plane become @fig-cc2-regions. We fix area and compactness at their training-set means (301.5 and 2.15) and query the three trained models point by point over a 72×72 grid on the anisometry × circularity plane. KNN (left) shows a mottled upper half — the fixed area value happens to fall between dots and clusters, this region is close to neither class's samples, the verdict flip-flops in a tug-of-war between neighbors, and isolated "enclaves" are scattered on the right; the MLP (center) produces a textbook-clean smooth boundary; the SVM's boundary (right) is stitched from several nearly straight arcs — each one the meeting line of the RBF influence zones of a few support vectors. The three panels classify the same data with near-identical accuracy, yet the shapes of the boundaries faithfully expose each model's **inductive bias**: local memory, global fitting, maximum margin.
+
+![Decision regions of the three classifiers on the anisometry × circularity plane (left: KNN; center: MLP; right: SVM. The other two dimensions are fixed at the training-set means; light gray = dot, medium gray = fiber, dark gray = cluster; white squares / black squares / white hollow squares are the training samples of the three classes). KNN mottled, MLP smooth, SVM piecewise curved — a visual portrait of three inductive biases.](figures/classical_classifiers/decision_regions.png){#fig-cc2-regions}
+
+## Experiment: Accuracy versus Sample Size {#sec-cc2-experiment}
+
+The 60 samples per class are split 40/20 into training and test sets, and we then cut the training set down to 5 per class, and even 2 per class, to examine the effect of sample size. The full results follow (the test set stays fixed at 3×20):
+
+| Classifier | Train 120 (40/class) | Train 15 (5/class) | Train 6 (2/class) |
+|:--|:--:|:--:|:--:|
+| KNN ($K=3$, z-score, kd-tree) | 100% | 98.3%^[A single representative run; measured over 5 reruns the accuracy ranged from 91.7% to 100%, and the nondeterminism is not confined to this training-size tier] | 100% |
+| MLP (4-6-3, 500 iterations) | 100% | 100% | 100% |
+| SVM (NU-SVC, RBF kernel) | 100% | 100% | 100% |
+
+The honest conclusion is: **nobody collapses**. Even with only 2 training samples per class, all three classifiers remain almost perfect — because the three classes are far apart in feature space to begin with, and 2 points suffice to stake out each territory. This is the converse confirmation of the previous section's claim: a task with good separability is insensitive to both classifier choice and sample size; the differences between classifiers only surface in borderline territory and on genuinely hard small-sample problems. Expecting an "easy" acceptance dataset to rank three classifiers against each other is a common methodological mistake in production-line model selection.
+
+One entry in the table must be disclosed honestly: KNN's accuracy is **unstable across runs** — the SDK's kd-tree construction is nondeterministic, so rerunning on the very same data produces occasional flips in KNN's verdicts — measured over 5 reruns the accuracy fluctuated between **91.7% and 100%**, with up to 5 samples flipping in a single run, and the flips are not pinned to any particular training-size tier. The MLP and SVM results, by contrast, are fully reproducible.
+
+## The Ambiguous Zone: Three Semantics of Confidence {#sec-cc2-confidence}
+
+Now bring out those 10 fat capsules from the fourth row. Their anisometry of 3.33–5.16 falls in the no-man's-land between dots (≤1.48) and fibers (≥7.15); there is no ground truth — what interests us is not "right or wrong" but how three classifiers trained on the same data will rule, and how each of them expresses "how sure it is."
+
+The result is a genuine three-way disagreement: **KNN labels 8 as fiber and 2 as dot; the MLP labels all 10 as dot; the SVM labels 9 as fiber and 1 as cluster.** Same training set, same query points, and three inductive biases deliver three answers: KNN looks locally — the capsules sit closer to the fiber sample cloud, so the neighbor vote tips toward fiber; the MLP's globally smooth surface extrapolates the dots' territory clear across the no-man's-land; the SVM's margin midline assigns most capsules to the fiber side, while the most circular one (anisometry 3.33) gets pushed to the third party — cluster. **What classifiers' disagreement at the boundary exposes is not who is right and who is wrong, but their respective inductive biases** — wherever the training data offers no coverage, a model can only fill in the blanks according to its own worldview.
+
+Of greater engineering value is how the three express confidence. KNN reports the neighbors' votes and similarities: the 8 samples ruled fiber got unanimous 3-vote verdicts, while one sample ruled dot came out as "dot votes 0.667 (similarity 0.613), fiber votes 0.333 (similarity 0.635)" — the votes and the similarities even contradict each other; the hesitation is written all over its face. The MLP reports soft scores: nearly half the capsules receive a perfect dot=1.000, and most of the rest score above 0.95 (the lowest being 0.703) — a reminder, once again, that soft scores are a byproduct of surface extrapolation: **a high score does not mean high reliability**, and the farther from the training data, the more it must be discounted. The SVM in this SDK is the bluntest of all: it gives only a hard label — no score, no margin distance, not even a channel through which to express "hesitation."
+
+::: {.column-margin}
+Rejection is a standard requirement of industrial classification: better to pull out doubtful samples for manual review than to let misclassifications escape. The prerequisite for rejection is that the classifier outputs comparable confidences that can be thresholded — the same mechanism as using minScore to cull low-scoring characters in @sec-ocr.
+:::
+
+This leads to an iron law of model selection: **a production line that needs rejection or a manual-review safety net must choose a classifier with usable confidence output**. This SDK's SVM outputs hard labels, which means that on such a line it cannot support a "low confidence goes to a human" workflow — no matter how pretty its accuracy.
+
+## SciVision Implementation {#sec-cc2-scivision}
+
+The three classifiers are provided by `SciSvKNNClassifier`, `SciSvMLPClassifier`, and `SciSvSVMClassifier`, with an identical calling skeleton: initialize → `AddSample` per sample → `Train` → `Classify`.
+
+```cpp
+// KNN: no training process; Train merely builds the index
+SCIMV::SciSvKNNClassifier knn;
+knn.InitializeModel(4, featNames);            // feature dimension + array of feature names
+knn.AddSample(featVec, className);            // add samples one by one (4-dim SciVarArray + class name)
+knn.Train(SCI_KNN_Z_SCORE, SCI_KNN_KDTREE);   // z-score normalization, kd-tree index
+knn.Classify(3, SCI_KNN_MAX_COUNT, fv,        // K=3, majority vote
+             &cls, &score, &names, &votes, &sims);  // outputs neighbor votes and similarities
+
+// MLP: 4-6-3 fully connected network
+SCIMV::SciSvMLPClassifier mlp;
+mlp.LoadModel(path);                          // must be called first! a nonexistent file is fine (see below)
+mlp.InitializeModel(0, 4, 6, 3);              // mode 0 = feature classification; input/hidden/output node counts
+mlp.SetNames(featNames, classNames);
+mlp.Train(500, 1e-6f, 0.0f, 1, 0);            // max iterations, error tolerance, no regularization, standardization
+mlp.Classify(fv, &cls, &score, &names, &scores);    // outputs soft scores for all classes
+
+// SVM: NU-SVC + RBF kernel
+SCIMV::SciSvSVMClassifier svm;
+svm.LoadModel(path);                          // likewise must be called first
+svm.InitializeModel(featNames, 4, SCI_SVM_NU_SVC, 0.01, SCI_SVM_RBF, 1.0, 1.0, 0.0);
+svm.Train(1000, 1e-6f, 1);                    // min-max standardization
+svm.Classify(fv, &cls, &names);               // hard label only; no scores / margin output
+```
+
+The APIs themselves all run, but this group of modules harbors **the most severe batch of SDK defects encountered in this book** — multiple instances of cross-module, process-level state corruption, all pinned down through repeated experiments and recorded here verbatim:
+
+- **KNN `Train` reliably crashes (0xC0000005) after `ManualThreshold`**: once threshold segmentation has been called anywhere in the same process, any subsequent KNN training hits an access violation. This forced this chapter's example to be split into two process runs: `demo.exe extract` handles data synthesis, threshold segmentation, and feature extraction, then writes out `features.csv`; `demo.exe classify` starts a fresh process that reads the CSV and performs training and evaluation. Handing off between feature extraction and classification via a plain text file is currently the only reliable isolation.
+- **Training KNN after both the MLP and SVM have been trained yields a silently broken model**: no error, no crash, but the cluster class tests 0/20 — every one wrong. The workaround is to organize the code as "KNN block → MLP block → SVM block," finishing all of one classifier's training and prediction before touching the next.
+- **After roughly 100 KNN `Classify` calls, the next KNN `Train` in the same process crashes or produces a broken model** (measured: 10 calls safe, 100 calls crash): within each block, all models must be trained first before batch prediction begins.
+- **KNN `Train` with treeType=1 (brute-force search) makes the subsequent `Classify` crash** — only the kd-tree (0) can be used; and the kd-tree in turn is nondeterministic across runs (the root of the ±1 flips in the previous section).
+- **`LoadModel` must be called once before the MLP's/SVM's `InitializeModel`**, otherwise error 122706011/122707003 — passing a nonexistent file path is fine; getting back the "new empty model created" code is enough to proceed.
+- **Under KNN normalization modes 0/1, the class-name strings returned by `Classify` are occasionally garbled** — with z-score (mode 2) the problem has not been observed.
+
+The methodological significance of this list is no less than its content: a commercial library's stability boundaries are not written in the manual — **they can only be charted through systematic experiment** — hold everything else fixed, introduce modules one at a time, and use probe programs to locate the crash thresholds, the same line of thinking as using golden experiments to reverse-engineer the true behavior of interfaces in @sec-camera_calibration. Write the workarounds, together with their full backstory, into the code comments (see the file header of `code/classical_classifiers/main.cpp`), so that those who come after need not step on the same mines.
+
+::: {.industry-case}
+[Industry Case: The Feature Debate in Leather Texture Sorting]{.case-title}
+
+A synthetic-leather production line needed to sort finished product into three grades by texture coarseness. The first version of the solution scaled down the entire raw image and fed it straight to an MLP: the "end-to-end" accuracy barely cleared eighty percent, was extremely sensitive to illumination drift, and required retraining every time a lamp was changed. After a post-mortem, the project switched to the classical route: for each image, first compute four GLCM texture features — energy, contrast, correlation, and homogeneity (see @sec-shape_features) — then classify with KNN in this four-dimensional space. Accuracy overtook the original solution by more than ten percentage points and remained stable under illumination drift — texture statistics are naturally insensitive to overall brightness changes. Even more popular with the quality inspectors was the interpretability: for every misclassified sample, its 3 nearest-neighbor images could be pulled up for manual comparison, making it obvious at a glance "who" a borderline-grade leather surface resembled. The lesson: on small-data industrial tasks, **good features + a simple classifier** usually beats **raw data + a complex model**.
+:::
+
+## Summary {#sec-cc2-summary}
+
+- **Separability comes before the classifier**: the success or failure of a classification problem is largely decided at the feature-selection stage. In this chapter's task, dots and clusters overlap completely in the anisometry × circularity projection and are only separated by area and compactness — when troubleshooting a classification problem, plot the feature scatter first.
+- **Three inductive biases**: KNN is local memory (mottled boundaries, verdicts traceable to neighbors), the MLP is a globally smooth function (soft scores, iterative training required), the SVM is maximum margin + kernel trick (the boundary determined solely by the support vectors). On easily separable tasks the three are hard to tell apart — even 2 training samples per class yield near-perfect accuracy; the differences only show in borderline territory.
+- **Confidence semantics differ across the board**: neighbor votes + similarities, soft scores, hard labels — 10 borderline capsules made three classifiers, each 100% accurate, hand down three different rulings of 8:2, 10:0, and 9:1. A production line that needs rejection and manual review must choose a classifier whose confidence output is usable and thresholdable.
+- **A commercial library's stability boundaries must be charted by experiment**: this chapter's SDK classifier modules suffer cross-module memory corruption, and the workarounds (feature extraction and classification in two separate processes; train everything first, then batch-predict) came from systematic crash-localization experiments, not from the manual.
+- For a more systematic theory of classifiers (Bayesian decision theory, feature selection, and novelty detection), see the classification chapters of the book by Steger et al. [@Steger2018].
+
+Here the recognition part of the book draws to a close. From the deterministic decoding of barcodes, to OCR's closed-set character classification, to this chapter's statistical decisions over an open feature space — three chapters have traversed the spectrum "from table lookup to learning": what encoding rules can govern goes to the decoder, what rules cannot govern goes to features and classifiers, and the borderline territory that classifiers cannot govern is left to confidence measures and manual review.

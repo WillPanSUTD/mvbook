@@ -49,7 +49,10 @@
 - ContrastContour 仅 outputMode=0 的标量输出可靠（mode=3 的 maxOff/results 为垃圾）；avgPointsOffset 不可靠需自算；allPointsOffset 各模式均完整；配准参考点应来自外部定位（用各自重心会把缺陷引起的重心漂移烘进偏差）
 - SampleContour 的 method 0/3 是上采样，method=1 才是目标点数降采样
 - VariationModel：CompareModel 的 minLength 必须 ≥1（0 报 120001014）、四个输出都必须非 NULL（NULL 崩溃 0xC0000005）；TrainModel 的 8U 上下限量化跨运行非确定（紧阈值下计数漂移）——阈值扫描实验用手写 mean±max(abs,k·σ) 模型
-- 部分 SDK 头文件无条件 #define DLL_EXPORTS（SciSvContourOperation/ContourContrast/BlobAnalysis 等）——include 顺序放在 dllimport 风格头之后即可正常链接
+- 部分 SDK 头文件无条件 #define DLL_EXPORTS（SciSvContourOperation/ContourContrast/BlobAnalysis/BarCode 等）——include 顺序放在 dllimport 风格头之后即可正常链接
+- SDK 仅有 1D/2D 码解码 API（FindBarcode/ReadDM/ReadQR/ReadPDF417 都在 SciSvMatrixCode.h/SciSvBarCode.h），**无生成 API**——2D 编码实验需自写编码器（ch27 有 ECC200 实现可复用）
+- SciSvOCR::GetCharRegion 手动阈值模式下 polarity 语义与文档相反（深色字符须传 polarity=1+[0,125]）；SegCharacters 的 ignoreEdge=1 会误报 122701003；AutoSegCharacters 的自动宽度界会丢窄字符
+- 分类器 SDK 有跨模块内存破坏：ManualThreshold 调用后同进程 KNN Train 崩溃 0xC0000005；MLP+SVM 训练后再 KNN Train 得静默坏模型；~100 次 KNN Classify 后再 Train 崩溃——特征提取与分类训练分两个进程相位，每块先全部 Train 再 Classify；KNN treeType=1 崩溃（只用 kd 树）；MLP/SVM InitializeModel 前须先调一次 LoadModel（文件不存在也行）；KNN 归一化用 z-score(2) 否则类名字符串乱码；KNN kd 树跨运行非确定（±1 样本翻转）
 
 ## 验证门槛（每章完成时）
 - `pwsh scripts/build-zh.ps1` 与 `build-en.ps1` 全绿（HTML+PDF）
