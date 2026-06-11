@@ -97,7 +97,7 @@ static long long diffCount(const std::vector<unsigned char>& a, const std::vecto
     return n;
 }
 
-// 排除最外圈 1px 后的误判数（CorrectShading 不处理最外侧行列，保留原值）
+// 排除最外圈 1px 后的误判数（用于交叉验证边界行为：全图 ROI 下应与全图计数一致为 0）
 static long long diffCountInterior(const std::vector<unsigned char>& a, const std::vector<unsigned char>& b) {
     long long n = 0;
     for (int y = 1; y < H - 1; ++y)
@@ -152,8 +152,8 @@ int main() {
     std::vector<unsigned char> buf = vignetted;
     SciImage src(buf.data(), W, H, W, 1, SCI_IMAGE_8U);
     SciROI roi;
-    SciPoint tl(0, 0), br(W - 1, H - 1);   // GenRect1 接收非 const 引用，必须用具名变量
-    roi.GenRect1(tl, br);
+    SciPoint tl(0, 0), br(W, H);   // GenRect1 的右下端点为排他语义，传 (W,H) 才覆盖整幅图
+    roi.GenRect1(tl, br);          // GenRect1 接收非 const 引用，必须用具名变量
     SCIMV::SciSvShadingCorrection sc;
     SciImage dst;
     long rc = sc.CorrectShading(src, roi,

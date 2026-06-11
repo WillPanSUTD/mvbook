@@ -1,6 +1,14 @@
 # 高级增强 {#sec-advanced_enhancement}
 
-到目前为止，我们对图像做的大多是"修"：去掉噪声（@sec-spatial_filtering）、补平照明（@sec-illumination）、把灰度拉到合适的区间。这些操作的共同点是恢复——图像本来应该是什么样，我们就把它修回什么样。本章换一个方向：**强化**。有些信息确实在图像里，却弱到后续算法无法直接利用——边缘因镜头与离焦的软化而变得平缓，暗部细节淹没在读出噪声里，亮部细节又被传感器的满阱与量化天花板压成一片白。本章的两件工具正是为此而设：**锐化（sharpening）**把变缓的边缘重新立起来，补偿成像链路的 MTF 损失；**高动态范围（high dynamic range, HDR）成像**用多次曝光把超出单帧动态范围的明暗两端信息一并收编。至于照明不均引起的阴影问题，@sec-illumination 已经详细讨论过阴影补正，本章不再重复。
+到目前为止，我们对图像做的大多是"修"：去掉噪声（@sec-spatial_filtering）、补平照明（@sec-illumination）、把灰度拉到合适的区间。这些操作的共同点是恢复——图像本来应该是什么样，我们就把它修回什么样。本章换一个方向：**强化**。有些信息确实在图像里，却弱到后续算法无法直接利用——边缘因镜头与离焦的软化而变得平缓，暗部细节淹没在读出噪声里，亮部细节又被传感器的满阱与量化天花板压成一片白。本章的两件工具正是为此而设：**锐化（sharpening）**把变缓的边缘重新立起来，补偿成像链路的 MTF 损失；**高动态范围（high dynamic range, HDR）成像**用多次曝光把超出单帧动态范围的明暗两端信息一并收编。@fig-ae-sharpen 先给出第一件工具的直观效果：被离焦软化的边缘，经钝化掩模增强后重新立起。至于照明不均引起的阴影问题，@sec-illumination 已经详细讨论过阴影补正，本章不再重复。
+
+::: {layout-ncol=2 #fig-ae-sharpen}
+![软化场景（$\sigma=1.5$ 高斯模拟离焦）](figures/advanced_enhancement/scene_soft.png){#fig-ae-sharpen-a}
+
+![钝化掩模增强（$\lambda=1.0$）](figures/advanced_enhancement/edge_enhanced.png){#fig-ae-sharpen-b}
+
+钝化掩模锐化。(a) 锐利场景经 $\sigma=1.5$ 高斯软化，阶跃边缘被拖出过渡带；(b) $\lambda=1.0$ 的适度增强让边缘重新立起，且未引入可见伪影。
+:::
 
 ## 锐化与 unsharp mask {#sec-ae-sharpen}
 
@@ -17,14 +25,6 @@ $$
 :::
 
 我们用一个可控的实验来演示。取 @sec-spatial_filtering 同款的合成场景（亮背景 180、暗矩形 60、一条 2 px 细亮线 250），先用 SciVision 的高斯滤波（$9\times 9$，$\sigma=1.5$）把它软化，模拟轻度离焦的镜头：得到 @fig-ae-sharpen-a，边缘已经明显发虚。再以同样的高斯（$9\times 9$，$\sigma=1.5$）作为钝化掩模的模糊项，取 $\lambda=1.0$ 增强，得到 @fig-ae-sharpen-b：阶跃边缘重新变得干脆，细亮线的对比也恢复了不少。
-
-::: {layout-ncol=2 #fig-ae-sharpen}
-![软化场景（$\sigma=1.5$ 高斯模拟离焦）](figures/advanced_enhancement/scene_soft.png){#fig-ae-sharpen-a}
-
-![钝化掩模增强（$\lambda=1.0$）](figures/advanced_enhancement/edge_enhanced.png){#fig-ae-sharpen-b}
-
-钝化掩模锐化。(a) 锐利场景经 $\sigma=1.5$ 高斯软化，阶跃边缘被拖出过渡带；(b) $\lambda=1.0$ 的适度增强让边缘重新立起，且未引入可见伪影。
-:::
 
 ## 过冲与振铃 {#sec-ae-overshoot}
 

@@ -138,8 +138,8 @@ int main() {
     saveBuf(scene, "scene_binary");
 
     SciROI roi;
-    SciPoint tl(0, 0), br(W - 1, H - 1);   // GenRect1 接收非 const 引用，必须用具名变量
-    roi.GenRect1(tl, br);
+    SciPoint tl(0, 0), br(W, H);   // GenRect1 的右下端点为排他语义，传 (W,H) 才覆盖整幅图
+    roi.GenRect1(tl, br);          // GenRect1 接收非 const 引用，必须用具名变量
 
     // 形态核：3x3 / 5x5 矩形，锚点居中
     SciMorphStructure e3, e5, e11;
@@ -195,19 +195,15 @@ int main() {
     // ---------- 顶帽：不均匀光照下的小亮斑提取 ----------
     auto gray = makeGrayScene();
     saveBuf(gray, "gray_scene");
-    // 背景右端(≈160)比左侧亮斑峰值(≈100)更亮，全局阈值必然失败
-    std::printf("\ngray scene: bg range 30..160, dimmest blob peak ~100 -> global threshold fails\n");
+    // 背景右端(≈160)比左侧亮斑峰值(≈116)更亮，全局阈值必然失败
+    std::printf("\ngray scene: bg range 30..160, dimmest blob peak ~116 -> global threshold fails\n");
 
     SciImage gsrc(gray.data(), W, H, W, 1, SCI_IMAGE_8U);
     SciImage dTop;
     rc = m.TopHat(gsrc, roi, e11, 1, &dTop);   // 11x11 核大于最大斑点(5x5)
     std::printf("TopHat11 rc=%ld\n", rc); if (rc) std::exit(1);
 
-    // 已知 SDK 缺陷：形态学输出的最后一行/最后一列不被处理（开运算结果为 0），
-    // 顶帽在该 1px 边带上退化为原图灰度——属边界伪影，置零忽略。
     auto vTop = toVec(dTop);
-    for (int c = 0; c < W; ++c) vTop[(H - 1) * W + c] = 0;
-    for (int r = 0; r < H; ++r) vTop[r * W + (W - 1)] = 0;
     saveBuf(vTop, "tophat");
     std::vector<unsigned char> topBin(W * H);
     for (int i = 0; i < W * H; ++i) topBin[i] = vTop[i] >= 35 ? 255 : 0;

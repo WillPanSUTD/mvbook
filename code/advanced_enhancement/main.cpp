@@ -9,10 +9,10 @@
 // 已知 SDK 缺陷（v3.1，实测于本例开发中，故本章未调用下列接口）：
 // - SciSvEdgeEnhance::EnhanceEdges 各参数组合（type/offset/factor/brightness 全扫描）
 //   均输出 0/255 二值边缘图，并非"原图+边缘增强"的锐化图像；
-// - SciSvHDR::FusedPicture 灰度输入 rc=0 但把暗区整体压为 0（细节全失），
+// - SciSvHDR::FusedPicture 灰度输入 rc=0 但把暗区整体压为 0（实测输出暗区均值≈0.1，细节全失），
 //   3 通道输入直接触发 OpenCV cv::Mat 断言崩溃；
 // - SciSvHDR::Compose 输出被裁剪为 449x340 的 3 通道图（输入 480x360 单通道）；
-// - SciSvHDR::ToneMapping(method=1) 触发 OpenCV cv::scaleAdd 断言、进程终止。
+// - SciSvHDR::ToneMapping(method=1) 触发 OpenCV cv::scaleAdd 断言、进程终止（退出码 0xC0000409）。
 #include "SciData.h"
 #include "SciSvFilter.h"
 #include <cstdio>

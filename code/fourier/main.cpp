@@ -167,6 +167,18 @@ int main() {
     auto rt = bufFrom32F(imgRT);
     std::printf("roundtrip RMSE vs clean = %.4f\n", rmse(clean, rt));
 
+    // 8U 往返对照：直接请求 8U 输出会被 SDK min-max 归一化，RMSE 显著偏大
+    SciImage fftRT8 = fftClean.DeepCopy(), imgRT8;
+    rc = fft.ApplyIFFTGeneric(fftRT8, 0, &imgRT8, false, SCI_IMAGE_8U);
+    std::printf("ApplyIFFTGeneric(roundtrip 8U) rc=%ld\n", rc); if (rc) std::exit(1);
+    {
+        std::vector<unsigned char> rt8(W * H);
+        unsigned char* p8 = imgRT8.ImageData(); int st8 = imgRT8.Step();
+        for (int r = 0; r < H; ++r)
+            for (int c = 0; c < W; ++c) rt8[r * W + c] = p8[r * st8 + c];
+        std::printf("roundtrip(8U, min-max normalized) RMSE vs clean = %.4f\n", rmse(clean, rt8));
+    }
+
     // ===== 3. 理想低通 / 高通（截止半径 30px → 归一化频率 30/256）=====
     float cutoff = (float)LP_RADIUS / (W / 2);
     SciImage lpFilter, hpFilter;
