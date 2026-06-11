@@ -52,6 +52,11 @@
 - 部分 SDK 头文件无条件 #define DLL_EXPORTS（SciSvContourOperation/ContourContrast/BlobAnalysis/BarCode 等）——include 顺序放在 dllimport 风格头之后即可正常链接
 - SDK 仅有 1D/2D 码解码 API（FindBarcode/ReadDM/ReadQR/ReadPDF417 都在 SciSvMatrixCode.h/SciSvBarCode.h），**无生成 API**——2D 编码实验需自写编码器（ch27 有 ECC200 实现可复用）
 - SciSvOCR::GetCharRegion 手动阈值模式下 polarity 语义与文档相反（深色字符须传 polarity=1+[0,125]）；SegCharacters 的 ignoreEdge=1 会误报 122701003；AutoSegCharacters 的自动宽度界会丢窄字符
+- SciSvPhaseMeasure::DecodePatterns（四步相移解码）**静默无输出**：16 种调用变体（8U/32F 输入 × InitPMD × 全图矩形 ROI × 仅 X / X+Y 数组，Stripetype=1、PhaseShiftStep=4）均返回 rc=0 但全部输出图 0x0 空，DLL 还向 stderr 打一句 "Directory does not exist."（疑似缺运行时资源目录）；CalUnPhase 依赖其输出同样不可用——包裹相位手写 atan2(I3-I1, I0-I2)，解包裹手写双频层级法（ch32）
+- SciSv3DLaserTriangle（v26.1）**所有入口点 0xC0000005 崩溃**：FindLaserLine（两个重载、各参数组合、无噪图、8U/16U、含 UNDEF 在内的所有 ROI、护栏缓冲区）、AnalysisLaserline、ReconstructeImage 均 20/20 崩溃；偶有一次首跑成功（堆布局运气，不可复现）——示例用子进程探针（demo.exe sdkprobe）记录崩溃，激光线提取改手写 CoG/高斯拟合（ch33）
+- Sci3DData.h 核心 3D 数据类型：SciRangeImage（距离图，ushort 数据 + resolutionX/Y/Z + offsetZ，GetValue 返回原始计数非 z 缩放，Save 出 16bit PNG）、SciPointCloud（点+色+法向，PLY/PCD/OBJ）、SciTriangleMesh、SciVector3d/Matrix3-4/Quaternion、Sci3DROI/Sci3DShape（Gen3DBox/Sphere/Cylinder/Plane）
+- SciSvPhotometricStereo::CalibratedPhotometricStereo **静默无输出**（不崩溃但 rc=0、Nx/Ny/Nz/albedo 全 0×0 空，同 PhaseMeasure 的 "Directory does not exist." 签名）——光度立体解手写 4 光源最小二乘（ch34）
+- SciSv3DFocus（CalGradArray + CalDepthMapByFocusStack）**可用**：返回最近切片量化深度、**无亚像素**（采样点恰读切片整数倍）——手写抛物线插值（亚 μm）严格优于 SDK 的 10μm 量化输出（ch36）
 - 分类器 SDK 有跨模块内存破坏：ManualThreshold 调用后同进程 KNN Train 崩溃 0xC0000005；MLP+SVM 训练后再 KNN Train 得静默坏模型；~100 次 KNN Classify 后再 Train 崩溃——特征提取与分类训练分两个进程相位，每块先全部 Train 再 Classify；KNN treeType=1 崩溃（只用 kd 树）；MLP/SVM InitializeModel 前须先调一次 LoadModel（文件不存在也行）；KNN 归一化用 z-score(2) 否则类名字符串乱码；KNN kd 树跨运行非确定（±1 样本翻转）
 
 ## 验证门槛（每章完成时）
