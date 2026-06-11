@@ -243,7 +243,7 @@ int main() {
         // ---- 匹配：matcher STABLE ----
         // SDK 怪癖（实测）：FindFeatureImageModel 即使 matchCount=2 也只返回 1 个实例
         //（RANSAC 单实例定位语义）。多实例需"找到一个→抹除→再找"迭代。
-        // 旋转实例的内点率较低：matcherThreshold 需放宽到 20 才能命中。
+        // 旋转实例的内点率较低：matcherThreshold 实测需降到 10 才能命中。
         auto work = scene;                   // 工作副本，逐个抹除已找到的实例
         std::printf("--- feature match results (model: det=%d thr=%d) ---\n", usedDet, usedThr);
         for (int pass = 0; pass < 2; ++pass) {

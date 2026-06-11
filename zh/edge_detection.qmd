@@ -127,7 +127,7 @@ SciROI roi;
 SciPoint tl(0, 0), br(W, H);     // GenRect1 右下角为排他端点：全图传 (W, H)
 roi.GenRect1(tl, br);
 
-// Sobel 梯度幅值：sobelType=SUM_SQRT(1) 即 sqrt(gx^2+gy^2)，kernelSize=3
+// Sobel 梯度幅值：sobelType=SUM_SQRT(1) 即 sqrt(gx^2+gy^2)，kernelSize=3（高斯预平滑核大小）
 long rc = f.SobelAmplitude(img, roi, &amp, SCIMV::SUM_SQRT, 3);
 // Laplace：3x3 核，filterMask=1（8 邻域核），resultType=0（输出绝对值）
 rc = f.Laplace(img, roi, &lap, 3, 1, 0);
@@ -135,7 +135,7 @@ rc = f.Laplace(img, roi, &lap, 3, 1, 0);
 rc = f.Gaussian(img, roi, &smooth, 3, 3, 0.8, 0.8);
 ```
 
-`SobelAmplitude` 的 `sobelType` 选择幅值合成方式，`SUM_SQRT` 即标准的平方和开方；`kernelSize=3` 对应本章给出的 $3\times 3$ 核。`Laplace` 的 `filterMask=1` 选择 8 邻域核（中心 $-8$），`resultType=0` 输出绝对值——@fig-ed-laplace 的双响应正源于此。
+`SobelAmplitude` 的 `sobelType` 选择幅值合成方式，`SUM_SQRT` 即标准的平方和开方；`kernelSize=3` 是**内部高斯预平滑核**的大小（取值范围 [1,11]），与 Sobel 微分核大小无关。`Laplace` 的 `filterMask=1` 选择 8 邻域核（中心 $-8$），`resultType=0` 输出绝对值——@fig-ed-laplace 的双响应正源于此。
 
 SDK 也有一个一步到位的 `Canny(srcImage, ROI, dstImage)`——但它**没有任何阈值参数**，高低阈值全部内置，无法按场景整定，自然也做不了 @sec-ed-thresholds 的敏感性实验。本章因此手写了 NMS 与滞后连接（完整代码见示例工程）——这恰好是最值得亲手写一遍的部分。产线代码若需要可控阈值的 Canny，同样建议自持这两步：梯度与平滑交给 SDK，决策逻辑留在自己手里。
 
