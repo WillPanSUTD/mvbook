@@ -42,6 +42,10 @@
 - EllipseLocator 的可选输出 dstEffectPtArr/dstRejectPtArr 传 NULL 会 rc=120001015——四个输出参数都要传实体
 - FitLine 对严格竖直点集返回 x=0 垃圾线——竖直边先交换 x/y 拟合再换回
 - SciAxisTransform::Generate2DAlignMatrix 的角度为视觉逆时针（= y 向下像素坐标 atan2 的负值）——直接传 atan2 结果会偏百像素量级
+- SciSvCaliper：手册 7.1 的旧 API 被 #if 0 屏蔽；现行 Caliper() 仅 polarity=2 能找到边（语义=沿搜索方向暗→亮，与注释相反）；边缘对模式不输出宽度、mode=1 微分卡尺恒失败——用两次单边调用求宽；其拟合线恒竖直（angle=90）
+- FitLine 的 dstPtPositionArr 不是到返回直线的带符号垂距（直线度需自算 devToLine）
+- MeasureColor colorSpace=0 返回 R,G,B 序（与存储 BGR 相反）；HSV 色相为 deg×256/360（红色环绕到 256.0）
+- PitchMeasurer 的 edgePos 数组每条边输出 2 个端点（带上下端，交错排列）；pitchArr 为 N-1 项
 
 ## 验证门槛（每章完成时）
 - `pwsh scripts/build-zh.ps1` 与 `build-en.ps1` 全绿（HTML+PDF）
