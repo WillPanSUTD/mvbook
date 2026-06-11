@@ -256,6 +256,8 @@ int main() {
     std::printf("  SDK max deviation=%.3f px, result=%ld (0=NG,1=OK)\n", devMax, pass);
     if (maxPair.Length() >= 1)
         std::printf("  max-dev point (test)=(%.2f,%.2f)\n", maxPair[0].x, maxPair[0].y);
+    double sdkAvgOff = (avgOff.Length() > 0) ? avgOff[0].D() : -1.0;
+    std::printf("  SDK avgOff=%.3f px (for documentation; self-computed mean=see below)\n", sdkAvgOff);
 
     // 逐点偏差（取绝对值）：优先 SDK allPointsOffset；若长度不符则手算最近点偏差（备用方案）
     std::vector<double> dev(tPts.Length(), 0.0);
@@ -310,6 +312,40 @@ int main() {
     SciContourArray aligned;
     long rcT = cmp.GetTransformationContour(&aligned);
     std::printf("GetTransformationContour rc=%ld contours=%d\n", rcT, aligned.Length());
+
+    // ---------- 探针 (a): 用各自重心做配准（教学对比） ----------
+    {
+        SciPointArray maxPairG, minPairG;
+        SciVarArray maxOffG, resultsG, minOffG, avgOffG;
+        Sci2DVarArray allOffG;
+        // norm* = 标准件自身重心 gravity，act* = 测试件自身重心 gT
+        long rcG = cmp.ContrastContour(tOne, mOne, gravity, gT, orient, oT, maxDis, /*outputMode*/0,
+                                       &maxPairG, &maxOffG, &resultsG, &minPairG, &minOffG, &avgOffG, &allOffG);
+        double gravShiftX = gT.x - gravity.x, gravShiftY = gT.y - gravity.y;
+        double gravShift = std::sqrt(gravShiftX * gravShiftX + gravShiftY * gravShiftY);
+        double selfMax = (maxOffG.Length() > 0) ? maxOffG[0].D() : -1.0;
+        double selfMean = 0.0; int selfN = 0;
+        if (allOffG.Length() >= 1) {
+            SciVarArray aG = allOffG[0];
+            for (int i = 0; i < aG.Length(); ++i) { selfMean += std::fabs(aG[i].D()); ++selfN; }
+            if (selfN > 0) selfMean /= selfN;
+        }
+        std::printf("probe(a) own-centroid: rc=%ld maxOff=%.3f px, meanOff=%.3f px, gravShift=%.3f px\n",
+                    rcG, selfMax, selfMean, gravShift);
+    }
+
+    // ---------- 探针 (b): outputMode=3（已知垃圾输出，仅供文档记录） ----------
+    {
+        SciPointArray maxPair3, minPair3;
+        SciVarArray maxOff3, results3, minOff3, avgOff3;
+        Sci2DVarArray allOff3;
+        long rc3 = cmp.ContrastContour(tOne, mOne, gravity, gravity, orient, orient, maxDis, /*outputMode*/3,
+                                       &maxPair3, &maxOff3, &results3, &minPair3, &minOff3, &avgOff3, &allOff3);
+        double junkMax = (maxOff3.Length() > 0) ? maxOff3[0].D() : -1.0;
+        long junkResult = (results3.Length() > 0) ? results3[0].L() : -1;
+        std::printf("probe(b) mode=3 (known-garbage): rc=%ld maxOff=%.3f (meaningless), results=%ld (misread OK)\n",
+                    rc3, junkMax, junkResult);
+    }
 
     {   // contour_compare.png：测试件 + 对齐标准轮廓(蓝) + 逐点偏差热度(绿/黄/红) + 最大偏差十字
         auto canvas = toBGR(bufT, W, H);

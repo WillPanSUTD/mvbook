@@ -131,8 +131,8 @@ cmp.GetOverThresholdContours(&overs);   // 直接取超差轮廓段
 
 参考点/角各两个：`norm*` 描述母版位姿、`act*` 描述测试件位姿，配准变换由两者之差导出——本例位姿相同故传同值。实测踩出的坑（已录入工程约定）：
 
-- **只有 `outputMode=0` 的标量输出可靠**。`outputMode=3` 时 `maxOff` 与 `results` 是垃圾值（实测 maxOff=−0.088、明明超差却判 1=OK）；逐点的 `allPointsOffset` 各模式均完整。
-- **`avgPointsOffset` 不可靠**：实测返回 4.706，而由 `allPointsOffset` 自算的真实均值是 0.41——均值请自算。
+- **只有 `outputMode=0` 的标量输出可靠**。`outputMode=3` 时 `maxOff` 为无意义值、`results` 误判 OK；逐点的 `allPointsOffset` 各模式均完整。
+- **`avgPointsOffset` 不可靠**：实测返回 4.003，而由 `allPointsOffset` 自算的真实均值是 0.41——均值请自算。
 - **`SampleContour` 的 `method=0/3` 是上采样**，只有 `method=1` 才按目标点数降采样——传 200 想减点，却可能收到更多点。
 - 部分轮廓相关头文件（`SciSvContourOperation`/`ContourContrast` 等）**无条件 `#define DLL_EXPORTS`**（SDK 笔误），把它们放在 dllimport 风格头文件之后包含即可正常链接。
 
