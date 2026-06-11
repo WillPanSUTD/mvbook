@@ -1,5 +1,158 @@
 # Blob Analysis {#sec-blob_analysis}
 
-::: {.callout-note}
-This chapter has not been written yet. See the design document for planned content.
+Thresholding (@sec-thresholding) turned the image into black and white, but the question the production line asks is never "which pixels are white?" — it is: how **many** contaminant particles are on this filter membrane? Which of them are fibers? How big is the largest one, and where is it? To answer such questions, we must first organize "a heap of white pixels" into "individual objects" — this is the first stop after segmentation. **Blob analysis = connected component extraction + feature computation + filtering and classification**; together these three steps form the backbone of counting, sorting, foreign-object detection, and a good half of the inspection world.
+
+Throughout this chapter, one synthetic particle-inspection scene drives all the experiments (@fig-ba-scene): on a 480×360 frame, dark particles of gray level 60 are scattered over a bright background of gray level 180, with Gaussian noise of $\sigma=5$ added on top (fixed seed, reproducible). The ground-truth inventory of particles is: 17 dots (radius 4–9 px, including a pair of radius-6 px circles that **touch each other tangentially**), 5 fibers (3 px wide, 25–50 px long), 3 large irregular clusters, plus 6 dust specks of only 1–4 px in area and 1 half-circle clipped against the top border. Our task is to make the algorithm count this inventory without missing a single item — and every pitfall we hit along the way is a regular visitor on real production lines.
+
+![Synthetic particle-inspection scene (480×360): dark particles on a bright background, comprising dots, fibers, clusters, dust specks, and a border-clipped half-circle, with Gaussian noise of $\sigma=5$.](figures/blob_analysis/scene.png){#fig-ba-scene}
+
+## Connected Components and Labeling {#sec-ba-connectivity}
+
+What we call an "object" in a binary image is mathematically a **connected component**: a set of foreground pixels in which any two can reach each other through a chain of adjacent foreground pixels. The crux lies in the definition of "adjacent" — **4-connectivity** recognizes only the four neighbors above, below, left, and right, while **8-connectivity** also counts the four diagonal neighbors.
+
+This seemingly trivial choice has very real consequences. Two patches that touch only at a single diagonal corner are **one** object under 8-connectivity but **two** under 4-connectivity; a one-pixel-wide diagonal line is a single intact line under 8-connectivity but shatters into a string of isolated points under 4-connectivity. In particle counting, choosing the wrong connectivity makes the count systematically too high or too low. Industrial libraries almost universally default to 8-connectivity, because the slanted boundaries of real targets, once sampled, naturally connect along the diagonals.
+
+::: {.column-margin}
+Diagonal contact counts as **one** blob under 8-connectivity — the pair of touching circles later in this chapter is "welded" together by exactly this rule. Another classic convention: when the foreground uses 8-connectivity, the background should use 4-connectivity (and vice versa); otherwise the inside and outside of a closed 8-connected curve would themselves be 8-connected to each other — a topological self-contradiction.
 :::
+
+The process of finding each connected component and assigning it a number is called **connected component labeling**. The classic approach is a two-pass scan: the first pass walks through the rows assigning provisional labels to foreground pixels while recording equivalences ("these labels are actually connected"); the second pass merges the equivalent labels into final numbers. Implementations based on run-length encoding are more efficient — each row's consecutive foreground segments are first compressed into runs, then connectivity is established between runs on adjacent rows, so the complexity depends only on the number of runs, not on the area. SciVision's `SciRegion` is exactly such a run-length-encoded region representation: thresholding outputs a `SciRegion` directly, and blob analysis splits it into a `SciRegionArray` — each element of the array is one blob. @fig-ba-binary shows this chapter's scene thresholded at $T=120$ (the gap between foreground 60 and background 180 is 24 times the noise $\sigma$ — ample margin); it is the input to everything that follows.
+
+![Binary image from thresholding at $T=120$: all dark particles become white foreground, including the dust specks and the border-clipped half-circle — those will be handled by the subsequent filtering stages.](figures/blob_analysis/binary.png){#fig-ba-binary}
+
+## Blob Features {#sec-ba-features}
+
+Once we have the blob array, each blob is still just "a clump of pixels." To classify, we must first measure it into numbers — these are the **region features**. The commonly used features fall into three families.
+
+**Size and position.** **Area** is simply the pixel count — the cheapest and most robust feature of all; the **centroid** is the mean of the coordinates:
+
+$$
+\bar x = \frac{1}{A}\sum_{(x,y)\in R} x, \qquad
+\bar y = \frac{1}{A}\sum_{(x,y)\in R} y;
+$$
+
+the **bounding box** gives the smallest enclosing rectangle, commonly used for visualization and rough size gating.
+
+**Equivalent ellipse.** From the region's second-order central moments one can compute an ellipse with the same moments of inertia as the region; its semi-major axis $R_A$, semi-minor axis $R_B$, and orientation angle $\varphi$ summarize the region's "elongated posture." The ratio of the two semi-axes defines the **anisometry**:
+
+$$
+\text{anisometry} = \frac{R_A}{R_B} \;\ge\; 1,
+$$
+
+a dot's anisometry is close to 1, while a slender fiber can exceed 10 — it is the natural discriminator for "line-like vs dot-like," and it is independent of the target's position and rotation.
+
+**Dimensionless shape measures.** **Circularity** measures how close a region is to a circle; the common definition is
+
+$$
+c = \frac{4\pi A}{P^2} \in (0, 1],
+$$
+
+where $P$ is the perimeter; a perfect circle scores 1, and the more elongated the region or the rougher its boundary, the smaller the value. **Convexity** is the ratio of the region's area to the area of its convex hull, $A/A_{\text{hull}}$: a convex patch is close to 1, while a cluster with concavities is markedly below 1. **Compactness**, $P^2/(4\pi A)$, is the reciprocal form of circularity — the more "scattered" the region, the larger it is. SciVision's `SciFeatureType` enumeration covers this family quite thoroughly: area, centroid, bounding box, equivalent ellipse $R_A/R_B/\varphi$, anisometry, circularity, roundness, convexity, compactness, rectangularity, all the way to Hu moments and hole count — this chapter's experiments use 12 of them.
+
+::: {.column-margin}
+Beware any feature whose numerator or denominator contains the **perimeter** (circularity, compactness): in a digital image the perimeter is counted along pixel boundaries and is systematically overestimated for small targets and noisy boundaries. A small blob of a dozen-odd pixels often shows a circularity clearly below its theoretical value — do not use it for fine discrimination.
+:::
+
+With so many features, which to choose? Three principles: **interpretable** — when a misclassification occurs, you must be able to explain "why" to the process engineer; **sensitive to the differences between targets** — fibers and dots differ in anisometry by severalfold, which is what makes it worth using; **insensitive to noise and pose** — area and anisometry are both translation- and rotation-invariant, whereas the width and height of the bounding box change as the target rotates, so they should not be used directly as classification criteria.
+
+## Filtering and Classification Experiment {#sec-ba-classify}
+
+Now let us run the pipeline end to end. Extracting connected components from @fig-ba-binary with no restrictions whatsoever yields **31** blobs — 6 more than the ground-truth inventory of 25 particles (actually 7 intruders: 6 dust specks + 1 border half-circle, minus 1 for the touching pair merging into one). The first gate is **area filtering**: keep only blobs with area in $[20, 2000]$, and the 6 dust specks of 1–4 px are promptly evicted, leaving **25**. The second gate is `ignoreROIBoundary` — **discarding blobs that touch the ROI border** — which removes the border-clipped half-circle, leaving **24** to enter classification.
+
+Why must border-touching objects be discarded? Because they are **truncated by the field of view**: the half-circle has only half the area of the full circle, and its anisometry and circularity are all distorted — classifying on untrustworthy features necessarily produces untrustworthy results. The correct move is not to "try harder to classify" but to admit that this frame cannot see the whole object, and leave it to the next frame or to an adjacent camera. This is precisely the engineering value of the `ignoreROIBoundary` parameter: natively supported by the SDK, a single boolean shuts this entire class of systematic errors out the door.
+
+The classification rules use only two features and two comparisons:
+
+- anisometry ≥ 3 → **fiber** (even the "plumpest" true fiber has anisometry far above 3, and even the "skinniest" dot is far below 3);
+- otherwise area > 450 → **cluster** (the largest dot has radius 9 px, area about 254, with a wide separation band between it and the smallest cluster);
+- everything else → **dot**.
+
+The results compared against the ground truth are as follows:
+
+| Class | Decision rule | Detected | Truth | Notes |
+|------|----------|:----:|:----:|------|
+| dot | everything else | 16 | 17 | touching pair merged into 1 blob |
+| fiber | anisometry ≥ 3 | 5 | 5 | horizontal, vertical, and diagonal |
+| cluster | area > 450 | 3 | 3 | irregular shapes are no obstacle |
+
+: Classification results versus ground truth (24 blobs) {#tbl-ba-classify}
+
+@fig-ba-classified paints the results back onto the original image: dots get thin white boxes, fibers get black boxes, clusters get thick white boxes. Reading this figure carefully reveals three things: the border-clipped half-circle at the top center has **no box at all** — it was discarded before ever reaching classification; the scattered dust specks are likewise unboxed — the work of the area filter; and the pair of touching circles at the middle right has **only one white box** — 17 dots counted as only 16, the single mistake on the whole field, and the protagonist of the next section.
+
+![Classification overlay: thin white box = dot, black box = fiber, thick white box = cluster. The border-clipped half-circle and the dust specks received no boxes (already filtered out); the touching circle pair was boxed as a single dot.](figures/blob_analysis/classified.png){#fig-ba-classified}
+
+## Touching and Merging {#sec-ba-touching}
+
+That pair of touching circles is a nail planted deliberately: two circles of radius 6 px whose pixel sets do not overlap, yet which are 8-adjacent along the seam — after binarization they inevitably merge into one blob. @fig-ba-touching-a shows that area of the binary image magnified 8×: a clean "figure-eight." Connected component labeling is helpless here; what it sees is one object.
+
+The merged blob's features expose the failure mechanism completely: area 220 px (ground truth 110 + 110), anisometry 2.38 — below the fiber threshold of 3.0, and the area below the cluster threshold of 450 — so it is serenely classified as **a single dot**. The count is short by one, and not a single feature raises an alarm.
+
+::: {.column-margin}
+The centers of this pair are 12.6 px apart — only 0.6 px more than twice the radius; after pixelation the two circles' pixel sets do not intersect but are diagonally adjacent. 8-connectivity (@sec-ba-connectivity) welds them into one; even with 4-connectivity, at this subpixel proximity another half pixel closer and they would merge anyway. Merging is not the fault of the connectivity choice — it is an inevitability of sampling.
+:::
+
+The classic countermeasure is **separation by erosion** (for the principle of erosion see @sec-morphology): the merge usually happens at a narrow "neck," and a few erosions pinch it off. The experiment does exactly that: after one 3×3 erosion it is still 1 blob; **after two erosions it finally splits into 2** (@fig-ba-touching-b), and the count is restored. But the price lands on the table immediately: after separation each circle retains only **35 px**, versus the ground truth of 110 px — an area distortion of **−68%**; the boundary pixels stripped away by erosion never come back. After erosion, under the same permissive counting criteria, the whole image retains only **21** blobs — all 5 of the 3 px fibers have been eroded out of existence (the split of the touching pair, +1, and the re-entry of the border half-circle, +1, partially offset the loss).
+
+::: {layout-ncol=2 #fig-ba-touching}
+![Merged: binary image at 8×](figures/blob_analysis/touching_zoom.png){#fig-ba-touching-a}
+
+![After two 3×3 erosions](figures/blob_analysis/touching_separated.png){#fig-ba-touching-b}
+
+The touching circle pair magnified 8×. (a) After binarization the two circles merge into a single "figure-eight" connected component, area 220 px, anisometry 2.38, misclassified as a single dot; (b) two 3×3 erosions separate it into two blobs and the count recovers, but each circle retains only 35 px (area distortion −68%), and the 3 px-wide fibers across the image have been eroded away entirely.
+:::
+
+The engineering conclusion must be stated bluntly: **separation by erosion forces you to choose between "counting" and "measuring."** After erosion the blob count is right but the areas are wrong; without erosion the areas are right but the count is wrong. If you need both, the usual compromise is "count on the eroded image, measure on the original" — use the blobs from the erosion-based separation as seeds, go back to the uneroded original region, assign each pixel to its nearest seed, and then measure the areas; the more systematic solution is watershed segmentation on the distance transform, which cuts the merge along the "ridge" of the distance map without shaving off area, at the cost of a much heavier implementation and much heavier tuning. In this chapter's scene, if counting is all you care about, there is an even lighter path — the industry case below provides it.
+
+## SciVision Implementation {#sec-ba-scivision}
+
+This chapter's pipeline is the collaboration of three classes: `SciSvThreshold` produces the region, `SciSvBlobAnalysis` splits and filters, and `SciSvRegionFeature` computes the feature table.
+
+```cpp
+// 1) Thresholding: dstRegion and the binary image are output together
+SCIMV::SciSvThreshold th;
+SciImage binImg;  SciRegion fgRegion;
+th.ManualThreshold(img, roi, 0, 120, SCI_THRESHOLD_TYPE_WHITE, 0,
+                   &binImg, &fgRegion);
+
+// 2) Blob extraction: filter by area at extraction time + discard border-touching objects
+SCIMV::SciSvBlobAnalysis ba;
+SciRegion mask;                          // default-constructed = mask nothing
+SciVarArray minV, maxV, ft;              // the triple for feature-interval filtering
+ft.Append(SciVar((int)SCI_REGION_AREA));
+minV.Append(SciVar(20.0));  maxV.Append(SciVar(2000.0));
+SciVarArray fhF, fhMin, fhMax;           // left empty = no hole filling
+SciRegionArray blobs;  SciMatrix featM;
+ba.BlobAnalysis(fgRegion, img, roi, mask, minV, maxV, ft,
+                /*fillHole=*/false, fhF, fhMin, fhMax,
+                /*ignoreROIBoundary=*/true, false, &blobs, &featM);
+
+// 2') Alternatively, extract wide open first, then post-filter by area with BlobFilter
+ba.BlobFilter(blobsAll, featAll, SCI_REGION_AREA, 20.0, 2000.0,
+              &featArea, &blobsArea);
+
+// 3) Compute 12 features over the blob array
+SCIMV::SciSvRegionFeature rf;
+SciVarArray feats;                       // Append the 12 SciFeatureType codes in order
+SciMatrix m;
+rf.CalRegionFeature(blobs, feats, &m);
+```
+
+Several parameters deserve individual comment. The last parameter of `ManualThreshold`, `dstRegion`, is an engineering treat: the segmentation result, as a `SciRegion`, feeds **directly** into the first parameter of `BlobAnalysis`, with no detour through a binary image and re-extraction — one conversion saved, one source of error removed. The three arrays `minValue/maxValue/featureType` of `BlobAnalysis` constitute the feature-interval filter applied at extraction time (this example filters area only); `fillHole` and its three arrays control hole filling (unused here); `ignoreROIBoundary = true` is the border-discard described in @sec-ba-classify. `BlobFilter` provides after-the-fact filtering instead — grab the full set wide open first, then tighten as needed, which makes it easy during tuning to see exactly whom each gate filtered out (the numbers 31 → 25 → 24 were printed exactly this way).
+
+Two pitfalls need to go on record. First, the row/column orientation of the `SciMatrix` output by `CalRegionFeature` is **not documented** — whether rows are features or blobs is unspecified; this chapter's companion code auto-detects the orientation by checking which dimension's length equals the number of features before reading values, and you must keep this layer of defense when porting. Second, several headers including `SciSvBlobAnalysis` unconditionally define `DLL_EXPORTS` (i.e., they declare with dllexport); placing their `#include` after the dllimport-style headers links fine — verified in practice with no ill effect.
+
+::: {.industry-case}
+[Industry Case: The Touching-Pills Counting Trap]{.case-title}
+
+A blister-packaging line used blob counting to verify the number of pills per card. Occasionally pills landed touching their neighbors, merged into one blob after binarization, and the count came up short by 1 — whereupon the system falsely alarmed "missing pill" and stopped the line, even though not a single pill was missing from the tray. Investigation found that every false-alarm frame contained one "big blob" with roughly twice the area of a normal pill — the touching pair. The fix used neither erosion nor watershed; it replaced the counting logic instead: **total foreground area divided by the nominal area of a single pill, rounded**, in place of the connected component count — the merged pair's area quotient is 220/110 ≈ 2, recovering exactly the missing pill, and after deployment the false alarms dropped to zero. The lesson: **in counting tasks, the "area quotient" is more robust than the "connected component count"** — merging changes the topology but barely changes the area.
+:::
+
+## Summary {#sec-ba-summary}
+
+- **Blob analysis = connected components + features + filtering** — the standard three-act play that turns a "heap of white pixels" into "countable objects"; the connectivity choice (4/8) directly determines whether diagonally touching targets count as one or two.
+- **Three principles of feature selection**: interpretable, sensitive to target differences, insensitive to noise and pose. Area and anisometry are the most robust first-line features; perimeter-based features (circularity, compactness) are unreliable for small targets.
+- **Filtering is the prerequisite for classification**: the area interval removes the dust, and `ignoreROIBoundary` discards border objects that are truncated by the field of view and carry untrustworthy features — each step of this chapter's 31 → 25 → 24 does its own job.
+- **Merging is an inevitability of sampling, and separation by erosion forces a choice**: erosion fixes the count (2 erosions split the touching pair) but severely distorts area (−68%) and collaterally destroys fine structures; to get both, "count eroded, measure original" or switch to watershed; for pure counting tasks, consider the area quotient first.
+- Blob features look only at the pixels' "occupancy," not at the boundary's "shape trajectory" — when classification needs finer contour information, proceed to contour analysis (@sec-contour_analysis).
+
+For a more systematic treatment of region features and morphological segmentation (including watershed), see the book by Steger et al. [@Steger2018].
