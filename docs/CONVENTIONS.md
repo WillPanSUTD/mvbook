@@ -29,6 +29,13 @@
 - 所有 SDK 返回码与 SaveImage 返回值必须检查
 - 固定随机种子保证可复现；重跑后 PNG 字节级差异属 SDK 编码噪声，`git restore figures` 即可
 - 已知 SDK 缺陷：FitLine fitMethod=1（Huber）的 dstRMSE 输出 NaN——自算内点 RMSE
+- `GenRect1` 右下角为**排他**端点：全图 ROI 应传 (W,H)；传 (W-1,H-1) 会留下 W+H-1 个未处理像素。部分 API 也接受默认构造的 UNDEF ROI 表示整图
+- 此前观察到的"多个 SciSv 算法（阈值/形态学/阴影补正等）不处理最外 1px 行列"**均源于上一条的 GenRect1 排他端点语义**（误传 (W-1,H-1)）：改传 (W,H) 后该现象在形态学与阴影补正中均消失，SDK 实际处理完整图像——不是 SDK 缺陷
+- SDK 头文件为 GBK 编码，cl /utf-8 下产生 C4828 警告，可 `#pragma warning(disable:4828)` 抑制
+- SciSvEdgeEnhance::EnhanceEdges 实为边缘图生成器（输出二值边缘）；SciSvHDR 三个 API（FusedPicture/Compose/ToneMapping）均有缺陷（压暗/裁剪/崩溃）——锐化用手写 unsharp mask、HDR 用手写曝光融合
+- SciSvHistogram::CaculateHist 的 stdValue 是 bin 计数的 std 而非灰度 std——灰度统计需自算
+- SciSvRotationShift 无插值模式参数（实测为双线性）；插值对比需手写 NN/双线性；SciSvSampling 提供 6 种插值模式
+- IFFT 输出 8U 时被 min-max 归一化——需请求 SCI_IMAGE_32F 自行钳位；ApplyFFTGeneric 的幅度图为线性归一化（近黑），日志谱自行计算
 
 ## 验证门槛（每章完成时）
 - `pwsh scripts/build-zh.ps1` 与 `build-en.ps1` 全绿（HTML+PDF）

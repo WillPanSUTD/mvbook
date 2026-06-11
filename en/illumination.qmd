@@ -77,7 +77,7 @@ We use the SciVision SDK's shading correction (parameters detailed in @sec-il-sc
 
 ![Thresholding at $T=110$ after correction](figures/illumination/thresh_corrected.png){#fig-il-corrected-b}
 
-The effect of software shading correction. (a) The background is flattened to a uniform level of about 125, with no visible brightness difference left between the corners and the center; (b) the same fixed threshold $T=110$ works again — the segmentation result is nearly identical to the ideal image, with misclassifications remaining only on the outermost 1 px border ring.
+The effect of software shading correction. (a) The background is flattened to a uniform level of about 125, with no visible brightness difference left between the corners and the center; (b) the same fixed threshold $T=110$ works again — the segmentation result is pixel-for-pixel identical to the ideal image, with 0 misclassifications.
 :::
 
 Quantitatively, comparing the mean gray value of $20\times20$ background patches at the four corners and the center:
@@ -90,7 +90,11 @@ Quantitatively, comparing the mean gray value of $20\times20$ background patches
 
 : Mean gray values of background patches at the four corners and the center: correction compresses a spatial range of 72 levels down to 4.5 levels {#tbl-il-stats}
 
-The background range converges from 72 levels to 4.5 levels. Note that the corrected level is about 125 rather than the original 160 — what software correction guarantees is "flat," not "restored to the original value"; and for threshold segmentation, flat is enough. Under the same threshold $T=110$, the misclassified pixels drop from **16327 to 221**. We owe an honest account of those 221: a pixel-by-pixel check shows they **all lie on the outermost 1 px ring of rows and columns** — this SDK's shading correction leaves the outermost rows and columns unprocessed, keeping their original values, which is a genuine engineering boundary condition. With the outermost 1 px excluded, the misclassification count is **0**. The engineering countermeasure is simple: keep the inspection ROI clear of the outermost ring of pixels.
+The background range converges from 72 levels to 4.5 levels. Note that the corrected level is about 125 rather than the original 160 — what software correction guarantees is "flat," not "restored to the original value"; and for threshold segmentation, flat is enough. Under the same threshold $T=110$, the misclassified pixels drop from **16327 to 0** — pixel-for-pixel identical to the segmentation under ideal illumination.
+
+::: {.column-margin}
+An early version of this experiment reported "221 residual misclassifications after correction, all on the outermost 1 px ring" and misattributed them to the SDK leaving the outermost rows and columns unprocessed. A later audit found the root cause on the calling side: the bottom-right corner of `SciROI::GenRect1` is an **exclusive endpoint**, and the $(W-1,H-1)$ passed at the time excluded the last row and column from the ROI. After passing $(W,H)$ to cover the full image, the residual misclassifications vanish to 0.
+:::
 
 ## SciVision Implementation {#sec-il-scivision}
 
@@ -133,7 +137,7 @@ A cover-glass inspection project initially used bright-field front lighting: the
 - **Illumination determines the gray-value difference, and the gray-value difference sets the ceiling for the algorithm.** Selection rule of thumb: diffuse surfaces — bright field; scratches and burrs — dark field (low angle); outlines and dimensions — backlight; highly reflective flats — coaxial; curved glossy surfaces — dome. Run a sample trial first, then fix the algorithm.
 - **Non-uniform illumination (vignetting + lateral gradient) makes a global threshold fail outright**, not degrade gradually: in this chapter's experiment, the fixed threshold's misclassifications shot from 0 to 16327 pixels, with whole patches of corner background flipping over.
 - **Flat-field calibration** divides out the gain field per pixel using a white-board reference image ($g/F\cdot\bar F$); physically rigorous and computationally cheap, it is the first choice whenever a reference board can be placed. It must be redone after a lens change, an aperture change, or light-source aging.
-- **Software shading correction** estimates the background from the image itself with a large-scale low-pass filter and then normalizes — no reference image needed; the precondition is that target scale is far smaller than the illumination-variation scale. In this chapter's experiment the background range was compressed from 72 levels to 4.5, and misclassifications fell from 16327 to 221 (all on the outermost 1 px border that the SDK leaves unprocessed; 0 after excluding it).
+- **Software shading correction** estimates the background from the image itself with a large-scale low-pass filter and then normalizes — no reference image needed; the precondition is that target scale is far smaller than the illumination-variation scale. In this chapter's experiment the background range was compressed from 72 levels to 4.5, and misclassifications fell from 16327 to 0 (note that the bottom-right corner of `GenRect1` is an exclusive endpoint: a full-image ROI must be passed as $(W,H)$).
 - **The parameters are not black magic**: `correctionMethod` must be set to shading correction (0/1 only do global normalization), a single-direction `direction` leaves striping artifacts, and `extractSize` must be slightly larger than the largest target — all reproducible, measured conclusions.
 
 For a systematic treatment of illumination engineering and radiometric calibration, see further the book by Steger et al. [@Steger2018].
