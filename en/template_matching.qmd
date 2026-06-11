@@ -1,5 +1,146 @@
 # Template Matching {#sec-template_matching}
 
-::: {.callout-note}
-This chapter has not been written yet. See the design document for planned content.
+"Where is this thing in the image?" — that is the question industrial vision gets asked most often: where on the tray is the part the robot arm must pick? By how much is the pad the placement head must align to offset? Where does the measurement program's fiducial land in this frame? The most direct answer to this question is to take a "photo" of the target and compare it against the image position by position, looking for the spot that resembles it most. This is **template matching**: take a small reference image as the **template**, slide it across the search image comparing as you go, and output the position (and angle) of highest similarity. It needs no modeling, no training samples, and works on arbitrary texture — it is, deservedly, the workhorse of industrial localization.
+
+This chapter runs a single synthetic experiment from start to finish. The template is a $60\times 60$ asymmetric L-shaped bracket (@fig-tm-input-a): arm gray level 200 on a background of 70, with a dark through-hole on the vertical arm and a bright locating post of gray level 245 on the horizontal arm — the hole and the post break the symmetry, giving the angle a unique solution. The search image is $480\times 360$ (@fig-tm-input-b) and contains three bracket instances: one lying flat at $(100,100)$ in the upper left; one rotated by $10^\circ$ at $(340,110)$ in the upper right; and the most special one at $(170,255)$ below — the gray values of an $80\times 80$ region centered on it are multiplied wholesale by 0.7, simulating a local dimming of the illumination (within the window the change is a purely linear illumination change). The scene also contains four distractor shapes of the same brightness as the part (a rectangular block, a disc, a bright blob, and a vertical bar), with Gaussian noise of $\sigma=6$ added on top.
+
+::: {layout-ncol=2 #fig-tm-input}
+![Template: an asymmetric L-shaped bracket](figures/template_matching/template.png){#fig-tm-input-a}
+
+![Search image: three instances and four distractor shapes](figures/template_matching/scene.png){#fig-tm-input-b}
+
+The experimental data for this chapter. (a) The $60\times 60$ template; the dark through-hole and the bright locating post leave it with no rotational symmetry; (b) the $480\times 360$ search image: three instances — lying flat, rotated $10^\circ$, and at 70% local illumination — plus same-brightness distractor shapes and Gaussian noise of $\sigma=6$.
 :::
+
+## Similarity Measures {#sec-tm-metrics}
+
+Align the top-left corner of the template $t(u,v)$ with position $(x,y)$ of the search image $f$; "how alike is it?" needs a number for an answer — this is a **similarity measure**. The two plainest are accumulations of pixel-wise differences: the **sum of absolute differences (SAD)** and the **sum of squared differences (SSD)**:
+
+$$
+D_{\mathrm{SAD}}(x,y)=\sum_{u,v}\bigl|f(x{+}u,\,y{+}v)-t(u,v)\bigr|,
+\qquad
+D_{\mathrm{SSD}}(x,y)=\sum_{u,v}\bigl(f(x{+}u,\,y{+}v)-t(u,v)\bigr)^2 .
+$$
+
+For both, smaller means more alike; they are cheap to compute and plain in meaning, but they carry one defect that is fatal on a production line: **sensitivity to brightness changes**. Suppose the window content somewhere happens to be the template multiplied by an illumination gain $g$ (lights getting stronger or weaker, batch-to-batch differences in workpiece surface reflectance — all produce this kind of linear change); then
+
+$$
+D_{\mathrm{SSD}}=\sum_{u,v}\bigl(g\,t(u,v)-t(u,v)\bigr)^2=(g-1)^2\sum_{u,v}t(u,v)^2 .
+$$
+
+The shape matches to the last detail, yet the residual grows **quadratically** with the gain deviation — let the lighting shift, and a "perfect match" looks "far off" in the eyes of SSD.
+
+The remedy is to "standardize" the window and the template separately before comparing: subtract the mean (removing the brightness offset), divide by the standard deviation (removing the gain) — what remains is pure "shape." This is **normalized cross-correlation (NCC)**:
+
+$$
+\rho(x,y)=\frac{\displaystyle\sum_{u,v}\bigl(f(x{+}u,\,y{+}v)-\bar f_{x,y}\bigr)\bigl(t(u,v)-\bar t\,\bigr)}
+{\sqrt{\displaystyle\sum_{u,v}\bigl(f(x{+}u,\,y{+}v)-\bar f_{x,y}\bigr)^2}\;\sqrt{\displaystyle\sum_{u,v}\bigl(t(u,v)-\bar t\,\bigr)^2}},
+$$
+
+where $\bar f_{x,y}$ is the mean of the current window and $\bar t$ is the template mean. Its invariance to linear illumination changes can be seen through in one line: replace the window content by $a f + b$ (with $a>0$); the mean subtraction eliminates the offset $b$ in one step, and the gain $a$, appearing as a common factor in numerator and denominator, cancels — $\rho$ does not budge.
+
+::: {.column-margin}
+A geometric view: regard the mean-subtracted window and template each as a high-dimensional vector; NCC is then the **cosine** of the angle between the two vectors, hence always $|\rho|\le 1$; $\rho=1$ holds if and only if the window is a positive linear transform of the template, and $\rho=-1$ corresponds to a black-white inversion (opposite polarity) — exactly the situation the SDK's `polarity` parameter distinguishes.
+:::
+
+The experiment confirms the derivation completely. Scanning the whole image pixel by pixel with the same $0^\circ$ template: the NCC at the flat-lying instance is 0.985, and at the dark instance with 70% illumination it is 0.980 — **almost identical**; the 0.7 gain falls squarely within NCC's invariance condition. SSD shows its true colors: measured as root-mean-square residual (rms), the flat-lying instance scores 10.6 and the dark instance 39.1, a factor of 3.7 apart; the global optimum locks onto the flat-lying instance and the dark one is left far behind. If the detection threshold is calibrated on the flat-lying instance, the verdicts come out as follows:
+
+| Measure and threshold | Flat-lying instance | 70% illumination instance |
+|:---|:---:|:---:|
+| SSD (rms $\le 15$) | detected (10.6) | **missed** (39.1) |
+| NCC ($\rho \ge 0.90$) | detected (0.985) | detected (0.980) |
+
+: Detection verdicts of SSD versus NCC under an illumination change, at the same threshold {#tbl-tm-detect}
+
+One utterly ordinary decay of the lighting is enough for SSD to declare a good part "absent." NCC carries a further engineering benefit: its score naturally lies in $[-1,1]$ (the SDK converts it to a 0–100 scale), so a threshold like "0.90 counts as pass" transfers directly across stations and cameras; an SSD threshold, by contrast, depends on the gray-value scale and the noise level — swap the camera and you must recalibrate. This is why industrial matching almost universally uses NCC (or the shape matching of the next chapter).
+
+## Score Maps and Peaks {#sec-tm-scoremap}
+
+Arrange the similarity at every position into an image and you obtain the **score map**. @fig-tm-maps shows the NCC score map and the SSD score map of the same scene (the latter displayed as "bright = small residual"); the contrast between the two is more vivid than any formula.
+
+::: {layout-ncol=2 #fig-tm-maps}
+![NCC score map](figures/template_matching/score_map.png){#fig-tm-maps-a}
+
+![SSD score map (bright = small residual)](figures/template_matching/ssd_map.png){#fig-tm-maps-b}
+
+Score maps from a full-image scan with the $0^\circ$ template. (a) NCC: the flat-lying (0.985) and 70%-illumination (0.980) instances stand out as two equally dazzling sharp peaks, the rotated instance is reduced to a faint blob of 0.757, and the distractor shapes produce only diffuse medium brightness; (b) SSD: only the flat-lying instance is a bright star — the dark instance fades almost to invisibility. Let the illumination change, and SSD's peak is the first to collapse.
+:::
+
+The most striking feature of the NCC score map is the **two sharp peaks**: the peaks at the flat-lying instance and the dark instance are almost equally tall and equally sharp — confirming the linear illumination invariance once more. At the position of the rotated instance in the upper right there is only a fuzzy weak response (peak value 0.757; 0.747 at the ground-truth pixel): with a template at the wrong angle, "alike" is not even on the table — a problem we defer to the next section. The four distractor shapes, though as bright as the part, differ in shape and can stir up only diffuse responses of middling strength, plainly distinct from the sharp peaks of real instances. The SSD map keeps just one star: the flat-lying instance. The dark instance's response fades nearly into the background — the miss recorded in @tbl-tm-detect is visible at a glance.
+
+The score map also reveals a deeper fact: **the sharpness of a peak is the localization power**. The sharper the peak, the faster the score falls off around the optimum, and the less room noise has to nudge the summit aside; conversely, a gentle ridge-like response means a string of positions are "about equally alike," and localization is bound to wander. The richer the high-frequency structure in the template (edges, holes, posts), the sharper the peak. Finally, the integer-pixel summit is only the starting point: within the peak's neighborhood, apply three-point parabola vertex interpolation to the scores along $x$ and $y$ separately (the $\delta=(g_{-1}-g_{+1})/(2(g_{-1}-2g_0+g_{+1}))$ derived in @sec-math_preliminaries) to refine the position to subpixel — fractional coordinates such as the $(99.20, 99.59)$ reported by commercial matchers come exactly from this.
+
+## Rotation and Pose Search {#sec-tm-rotation}
+
+NCC solves illumination but is helpless against rotation: when the $0^\circ$ template scans over the $10^\circ$ instance, the score is only 0.747 — at a threshold of 0.90, the very same part is **declared absent merely for having turned 10 degrees**. NCC compares with pixel-wise alignment; turn the template and the edges misregister, and the correlation collapses rapidly. A practical matcher must therefore make angle (and, when necessary, scale) an explicit search dimension: prepare a rotated copy of the template for each candidate angle, compare them one by one, and take the pose with the highest score.
+
+SciVision's approach moves this expense to **training time**: `CreateGreyImageModel` pre-rotates the template into a series of sampled poses according to `startAngle`, `angleExtent`, and `angleStep` and stores them in the model — in this example starting at $-20^\circ$, spanning $40^\circ$, with a step of $1^\circ$, for 41 poses in all; at search time each pose is scored, and the angle is then refined by interpolation around the best pose. The cost is proportional to the number of angles — the wider the range and the finer the step, the slower the training, the larger the model, and the more time each match takes.
+
+How to choose the step? Too coarse, and when the true angle falls between two sampled bins the score drops and the localization drifts; too fine is sheer waste. A practical estimate: a rotation by $\Delta\theta$ displaces a point at radius $r$ by about $r\,\Delta\theta$ (in radians); requiring the displacement at the template's outermost edge to stay within 1 px gives $\Delta\theta \approx 57.3^\circ/r$ — this example's template has a radius of about 30 px, so a $1^\circ$ step (outer-edge displacement about 0.5 px) is ample. The measured angle residuals (at most $1.61^\circ$; see the accuracy table in @sec-tm-scivision) are indeed of the same order as the step.
+
+## Pyramid Acceleration {#sec-tm-pyramid}
+
+The cost of a full-resolution pixel-by-pixel scan is staggering: in this example, $(480-60+1)\times(360-60+1)$ windows at 3600 multiply-adds each, about $4.6\times 10^8$ operations — a measured full-image NCC scan takes 1430 ms (an unoptimized /Od build, so the absolute value runs high, but the ratios are representative), and that is for a single angle. The way out is the **image pyramid** and the **coarse-to-fine** strategy: repeatedly downsample the scene and the template by $2\times 2$ averaging (box pre-filter, then decimate — precisely the anti-aliasing downsampling emphasized in @sec-geometric_transforms), run the full-image scan on the smallest top level — nearly free; take a handful of coarse candidates, map them back up level by level, and refine only within small windows around the candidates.
+
+::: {.column-margin}
+The cost accounting: with each level down, the scene pixel count and the template area each shrink to $1/4$, so the per-level scan cost shrinks to $1/16$; after descending two levels, the top-level full scan is only $1/256$ of the original workload, and the candidate-refinement windows (here $\pm 8$ px) cost a drop in the bucket. Every added level pays off by an order of magnitude.
+:::
+
+In the experiment we hand-wrote a two-level pyramid: the top level scans a $120\times 90$ scene in full with a $15\times 15$ template, keeps 3 candidates, and each returns to the original resolution for refinement within a $\pm 8$ px window. The result: 27 ms against the full scan's 1430 ms — **about a 54-fold speedup** — while the peak positions found agree with the full-resolution scan **pixel for pixel**: not a cent of accuracy lost.
+
+Can the levels be added without limit? No. The constraint is that **the template at the top level must remain recognizable**: when the $60\times 60$ L shape shrinks to $15\times 15$, the arms are still a few pixels wide and the outline survives; shrink one more level to $7\times 7$ and the through-hole and locating post smear away completely — the candidates the top level produces are then untrustworthy. The SDK's `GetGreyAutoPyramidLevel` makes this trade-off for you — for this template it automatically suggests 3 levels (counting the original-image level, i.e., downsampling twice), agreeing exactly with our hand-computed $15\times 15$ top level.
+
+## SciVision Implementation {#sec-tm-scivision}
+
+Gray-value matching in SciVision is carried by `SCIMV::SciSvGreyMatch`, in two steps — training and search:
+
+```cpp
+SCIMV::SciSvGreyMatch gm;
+int level = -1;
+gm.GetGreyAutoPyramidLevel(tmplImg, mask, &level);   // automatically suggests 3 levels for this example
+SciMatchModel model;
+gm.CreateGreyImageModel(tmplImg, mask, /*pyramidLevel: automatic*/ -1,
+                        /*startAngle*/ -20, /*angleExtent*/ 40, /*angleStep*/ 1, &model);
+
+SciPointArray centers; SciVarArray angles, scores;
+gm.FindGreyImageModel(sceneImg, searchROI, model,
+                      /*minScore*/ 50, /*matchCount*/ 3, /*overLapRatio*/ 50,
+                      /*startAngle*/ -20, /*angleExtent*/ 40,
+                      /*interpMethod: bilinear*/ 1, /*polarity: distinguish polarity*/ 0,
+                      /*endLevel: refine down to the original level*/ 0, /*clutter*/ 0.0f,
+                      &centers, &angles, &scores);
+```
+
+On the training side: passing $-1$ for `pyramidLevel` lets the SDK choose the level count automatically (i.e., the result of `GetGreyAutoPyramidLevel`); `startAngle`/`angleExtent`/`angleStep` are the three angle-sampling parameters discussed in @sec-tm-rotation. On the search side: `minScore` is the acceptance threshold on the 0–100 scale (candidates below 50 are discarded outright); `matchCount` caps the number of instances returned; `overLapRatio` controls how much overlap two results may share, for multi-instance deduplication; the angle interval normally matches the training one (it may also be narrowed within the trained range); `interpMethod=1` rotates the template with bilinear interpolation; `polarity=0` requires the light-dark polarity to agree (a black-white-inverted "part" does not count as a match); `endLevel=0` means refine all the way down to the original-image level — if the localization accuracy requirement is loose, stopping at a higher level saves further time; `clutter` penalizes cluttered background outside the template region, with 0 meaning off.
+
+Two pitfalls hit in actual testing deserve an honest record. **First, the ROI semantics of `mask`.** The matching family is not uniform in what it demands of the `mask` parameter: for feature matching, color matching, and shape matching (`SciSvFeatureMatch`/`SciSvColorMatch`/`SciSvScaleShapeMatch`), `Create*Model` **must be passed a default-constructed UNDEF ROI** — passing a rectangle covering the whole image instead triggers errors such as "insufficient feature points"; gray-value matching, by measurement, accepts a `GenRect1` rectangle covering the entire template, but be sure to remember that `GenRect1`'s bottom-right corner is an **exclusive** endpoint — for the full template, pass $(T,T)$, not $(T{-}1,T{-}1)$. When switching to another matcher in the same family, first confirm which kind of mask it expects. **Second, the angle convention.** The SDK returns angles in the **mathematically positive direction (counterclockwise positive)**, while the "clockwise $+10^\circ$" instance we rendered in y-down image coordinates is reported by the SDK as $-11.61^\circ$ — feeding SDK angles straight into rotation drawing on the image side turns things the wrong way; negate to convert. The correctly oriented pose boxes in this chapter's `matches.png` (@fig-tm-matches) were drawn precisely after that negation.
+
+![The search results of `FindGreyImageModel`: all three instances found — crosses mark the subpixel centers, white boxes mark the matched poses — including the $10^\circ$ rotated instance and the dark instance at 70% illumination; none of the four distractor shapes is falsely detected.](figures/template_matching/matches.png){#fig-tm-matches}
+
+The SDK's measured accuracy on this scene is as follows (angles already converted to the image convention):
+
+| Instance | Ground truth $(x, y, \theta)$ | SDK output | Position error | Angle residual | Score |
+|:---|:---|:---|:---:|:---:|:---:|
+| Flat-lying | $(100, 100, 0^\circ)$ | $(99.20, 99.59),\ 0.51^\circ$ | 0.9 px | $0.51^\circ$ | 98.9 |
+| Rotated $10^\circ$ | $(340, 110, 10^\circ)$ | $(339.33, 110.09),\ 11.61^\circ$ | 0.7 px | $1.61^\circ$ | 98.9 |
+| 70% illumination | $(170, 255, 0^\circ)$ | $(169.19, 254.59),\ 0.29^\circ$ | 0.9 px | $0.29^\circ$ | 98.4 |
+
+: Measured accuracy of SDK gray-value matching (minScore=50, angleStep=$1^\circ$) {#tbl-tm-sdk}
+
+All three instances have position errors no greater than 0.9 px, with every score above 98; most worth noting is that the dark instance's 98.4 is virtually indistinguishable from the flat-lying instance's 98.9 — NCC's linear illumination invariance holds in the commercial implementation just the same. The angle residuals are of the same order as the $1^\circ$ training step, corroborating the analysis of @sec-tm-rotation. The complete runnable project is at `code/template_matching/`.
+
+::: {.industry-case}
+[Industry Case: Feed Rotation Beyond the Angle Search Range]{.case-title}
+
+On an assembly line, a gray-value matching model had its `angleExtent` set to $\pm 20^\circ$ at training time according to the incoming material of the day, and it ran stably for months. Then the feeding method changed and the workpieces' actual rotation reached $\pm 35^\circ$ — instances beyond the search range had no template pose that could line up at all, match scores plunged below the threshold, and entire batches went undetected. The first reaction was to widen the range straight to $\pm 60^\circ$ "to be safe"; the result was a marked rise in training time and per-match latency, and worse, with the pose count doubled, the distractor shapes had more chances to collide with some angle, and the false-detection rate crept up instead. The final solution was to measure the actual rotation distribution of the upstream mechanism, set the range to $\pm 25^\circ$ from its envelope plus margin, and add guide rails on the feed track to physically force the rotation back within range. The lesson: the angle search range's job is to **cover physical reality** — it must not be smaller than the material's true rotation, and it is emphatically not "the bigger, the safer."
+:::
+
+## Summary {#sec-tm-summary}
+
+- Template matching = **similarity measure + pose search**: the measure decides which disturbances it is robust to, and the search dimensions decide which pose variations it can tolerate — neither can be spared.
+- **SSD/SAD are sensitive to brightness changes** (a gain $g$ brings a residual term of $(g-1)^2$); **NCC subtracts the mean and divides by the standard deviation, and is strictly invariant to linear illumination** — measured: with illumination dropped to 70%, NCC merely moves from 0.985 to 0.980, while the SSD residual grows 3.7-fold and causes a miss.
+- **The sharpness of the score-map peak is the localization power**; the integer-pixel summit is refined to subpixel by parabola vertex interpolation — in this example the SDK localizes all three instances with errors $\le 0.9$ px and scores above 98.
+- **NCC has no rotation invariance** (a $10^\circ$ rotation knocks the score down to 0.747), so angle must be searched explicitly; set the range from the physical rotation distribution of the upstream mechanism, and estimate the step from "about 1 px displacement at the template's outer edge."
+- **Coarse-to-fine pyramids are the standard means of speeding up matching**: a coarse top-level scan plus candidate refinement gave a measured 54-fold speedup with peak positions exactly identical to the full scan; the ceiling on the level count is that the top-level template must remain recognizable.
+
+NCC's robustness boundary stops at **linear** illumination: under nonlinear changes such as specular glare and local shadows, and when the part is partially occluded or changes scale, gray-value matching scores all collapse — those scenarios call for edge-based shape matching, see @sec-shape_matching. For a more systematic treatment of gray-value matching and its acceleration strategies, see further the book by Steger et al. [@Steger2018].

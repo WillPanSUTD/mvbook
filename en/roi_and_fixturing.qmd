@@ -1,5 +1,119 @@
 # ROI Generation and Fixturing {#sec-roi_and_fixturing}
 
-::: {.callout-note}
-This chapter has not been written yet. See the design document for planned content.
+The previous chapters all solved the problem of "finding the part": template matching (@sec-template_matching), shape matching (@sec-shape_matching), and geometric primitive locating (@sec-geometric_primitives) each work their own magic, but all ultimately hand over one position and one angle. On a production line, though, the real problem often only begins there — what happens after the part is found? A typical inspection station measures a dozen or even dozens of items on one part: hole diameters, edge distances, characters, defects… Every measurement item has its own ROI (region of interest), and the part arrives at a different position every time. Should every measurement item carry its own locating step? The standard answer on industrial lines is a far more elegant pattern: **locate once, benefit everywhere** — use a single locate to obtain the part's current pose, then "carry" all the measurement ROIs to the part's new position with one and the same transform. This mechanism is called **fixturing**. This chapter walks the complete experimental chain: @fig-rf-scene-a is the reference scene, a dark rectangular part at its nominal pose with a circular measurement ROI sitting on the hole; @fig-rf-scene-b is the current scene, where the part has translated by (+38, −22) pixels and rotated by 12°, and the white cross marks the part corner found by the locating algorithm — all the work ahead amounts to making that circular ROI catch up with the hole on its own.
+
+::: {layout-ncol=2 #fig-rf-scene}
+![Reference scene: the measurement ROI (white circle) sits on the hole](figures/roi_and_fixturing/scene_ref.png){#fig-rf-scene-a}
+
+![Current scene: the part has translated and rotated by 12°; the white cross is the located corner](figures/roi_and_fixturing/scene_moved.png){#fig-rf-scene-b}
+
+The reference pose and the current pose. The measurement ROI is defined on the reference scene; once the part moves, an ROI that stays put will miss its target.
 :::
+
+## ROI Types and Generation {#sec-rf-roi-types}
+
+ROIs have appeared again and again in the preceding chapters; here is a systematic inventory. SciVision's `SciROI` generates the various shapes through a family of `Gen*` methods: the **rectangle** (`GenRect1`, axis-aligned) is the most general — thresholding, filtering, and almost every other region operation uses it; the **rotated rectangle** frames tilted edges or character lines; the **circle** (`GenCircle`) naturally matches circular features such as holes, shafts, and solder joints — the radial search lines of @sec-geometric_primitives are laid out inside a circular ROI; the **torus** (`GenTorus`) constrains the search band between an inner and an outer radius, exactly right for measuring sealing rings and gaskets; the **polygon** hugs irregular contours. One engineering fact is worth recalling: the bottom-right corner of `GenRect1` is an **exclusive** endpoint — a full-image ROI should be passed as (W, H) rather than (W−1, H−1), or the outermost row and column will go unprocessed (@sec-thresholding).
+
+Since the ROI must move with the part, one has to ask: what does each ROI type become under a rigid transform? The center moves, the radius stays — **a circle remains a circle**; the same goes for the torus. An axis-aligned rectangle, once rotated, is **no longer axis-aligned** — it becomes a rotated rectangle, which is exactly why rotated-rectangle ROIs are everywhere in fixturing pipelines: the upright rectangles drawn casually on the reference image all acquire an orientation after one fixturing with an angle. A polygon transforms vertex by vertex, its shape unchanged. In other words, all of these ROI types are closed under rigid transforms (under an affine transform a circle would become an ellipse, but fixturing never needs a transform that general), so there is no geometric obstacle whatsoever to ROIs following the part.
+
+An ROI has two identities, and beginners often see only the first. The first identity is **bounding the computation**: a 640×480 image has three hundred thousand pixels, while a 60×60 circular ROI around the hole has fewer than three thousand — the algorithm runs only inside the ROI, a two-orders-of-magnitude difference in speed. The second identity matters more: the ROI binds the **measurement semantics** — "inside this circular ROI there should be a hole roughly 36 px in diameter". The algorithm's parameters (expected radius, polarity, thresholds) are all configured according to "what is inside the ROI"; once the ROI no longer covers the feature it is supposed to cover, those parameters lose their premise entirely, and the algorithm either fails or — more dangerously — computes a plausible-looking result on the wrong content. This chapter's experiment demonstrates the latter case on purpose.
+
+## Pose and the Rigid Transform {#sec-rf-pose}
+
+A **pose** is the combination of "position + orientation": the pose of a rigid part in the plane is completely determined by three quantities — the datum point coordinates $\mathbf{p}=(x, y)$ and the angle $\theta$. The datum point can be the template origin reported by a matching algorithm, or, as in this chapter, the intersection of two edges (a corner); the angle is taken as the direction of some datum edge. Let $\mathbf{f}$ be a point in the part's local coordinate frame (say the hole center); its position in the image is determined by the pose:
+
+$$
+\mathbf{x} = R(\theta)\,\mathbf{f} + \mathbf{p}, \qquad
+R(\theta)=\begin{bmatrix}\cos\theta & -\sin\theta\\ \sin\theta & \cos\theta\end{bmatrix}.
+$$
+
+The reference pose $(\mathbf{p}_r, \theta_r)$ and the current pose $(\mathbf{p}_c, \theta_c)$ give two image coordinates $\mathbf{x}_r$ and $\mathbf{x}_c$ of the same point; eliminating $\mathbf{f}$ yields the **rigid transform** from reference image coordinates to current image coordinates:
+
+$$
+\mathbf{x}_c = R(\Delta\theta)\,(\mathbf{x}_r - \mathbf{p}_r) + \mathbf{p}_c, \qquad \Delta\theta = \theta_c - \theta_r.
+$$
+
+Written as a homogeneous matrix this is the familiar $3\times 3$ form from @sec-math_preliminaries: rotation part $R(\Delta\theta)$, translation part $\mathbf{p}_c - R(\Delta\theta)\,\mathbf{p}_r$. The entire mathematics of fixturing is this one matrix: it holds for **any** point on the reference image, which is why one locate can drive arbitrarily many ROIs.
+
+A remarkably practical property hides in here. In this chapter's experiment, the locating algorithm measures the reference corner at (178.00, 118.00) while the ground truth is (180, 120) — the edge detection carries a systematic bias of about 2 px; the current corner is measured at (216.38, 95.16) against a ground truth of (218, 98), a bias of the same magnitude whose direction rotates approximately with the pose (rotating the reference bias by 12° lands about 0.47 px from the current bias, which is precisely the main source of the final fixturing residual of 0.527 px). That is, the bias is approximately a constant $\mathbf{b}$ in the **part coordinate frame**: the measured datum point is $\hat{\mathbf{p}} = \mathbf{p} + R(\theta)\,\mathbf{b}$. Substitute the two biased poses into the relative transform above and expand it for a true feature point on the reference image, $\mathbf{x}_r = R(\theta_r)\mathbf{f}+\mathbf{p}_r$:
+
+$$
+R(\Delta\theta)\,(\mathbf{x}_r - \hat{\mathbf{p}}_r) + \hat{\mathbf{p}}_c
+= R(\theta_c)\,\mathbf{f} - R(\theta_c)\,\mathbf{b} + \mathbf{p}_c + R(\theta_c)\,\mathbf{b}
+= \mathbf{x}_c .
+$$
+
+The two $R(\theta_c)\,\mathbf{b}$ terms **cancel exactly** — as long as the bias moves with the part (and the angle measurement is accurate), it has no effect whatsoever on the fixturing. The experiment confirms it: although each of the two locates is off by about 2 px, the final fixturing error is only 0.527 px. This is the most easily overlooked teaching point of fixturing: fixturing uses a **relative** transform, so a systematic bias in the locating feature is "wrong by the same amount on both sides" and subtracts away to zero; what really eats into accuracy is angle error and random noise.
+
+::: {.column-margin}
+The word "fixturing" comes from the fixture in machining: a fixture locks the workpiece at a fixed pose so the tool path need not be aware of the workpiece. Vision-based fixturing works the other way around — the workpiece is placed freely, and the "tool path" (the ROIs) adapts to the workpiece, amounting to a **software fixture**.
+:::
+
+::: {.column-margin}
+Bias cancellation presupposes that the bias is constant in the part coordinate frame. If the bias stems from factors fixed in the **image coordinate frame** — illumination direction, lens distortion — it does not rotate with the part and will not cancel: one more reason locating features should be chosen as high-contrast, isotropically well-behaved structures.
+:::
+
+## The Fixturing Experiment {#sec-rf-experiment}
+
+The complete chain has four steps: **locate → compute the fixturing matrix → transform the ROIs → measure**. Locating reuses the tools of @sec-geometric_primitives: `LinePointsLocator` lays 40 search lines each along the top and left edges to extract edge points, `FitLine` fits the two lines, their intersection is the corner, and the `atan2` of the top edge's direction is the angle. Note the division of labor between locating ROIs and measurement ROIs: the locating ROIs are made very large (a rectangle on the order of 200 px for each of the two edges), large enough to cover both the reference and the current pose at once — in production the part's arrival position is unpredictable, so the locating ROI must cover the entire possible arrival range; the measurement ROI is the small, precise one that fixturing has to carry around. The reference image yields a measured pose of (178.00, 118.00)/0.000°, the current image (216.38, 95.16)/12.084° — an angle error of 0.084°, with the translation components carrying the aforementioned 2 px bias. The measurement ROI is defined on the hole center as measured on the reference image (rather than on the drawing's ground truth): fixturing carries "the position as seen on the reference image", and keeping the ROI definition and the locating result from the same source is standard engineering practice.
+
+The second step hands the two poses to `SciAxisTransform::Generate2DAlignMatrix`, which returns the $3\times 3$ fixturing matrix from the reference pose to the current pose. Comparing it element by element against the rigid matrix hand-computed from the previous section's formula, the largest difference is $1.1\times 10^{-5}$ — the SDK does exactly that mathematics. A self-check with `TransformPointAndAngle`: push the reference corner through the matrix, and the residual between where it lands and the current corner is 0.0000 px — consistent.
+
+The third step uses `AlignROI` to transform the measurement ROI (a circle of radius 30 px hung on the hole center measured on the reference image) to the current pose. A rigid transform does not change shape; the circular ROI is still a circle after the transform. **The headline numbers**: after fixturing, the ROI center differs from the current hole center's ground truth by **0.527 px**; as a control, the ROI left in place misses the hole center by **35.66 px** — the full displacement of the hole. @fig-rf-roi shows the two side by side.
+
+::: {layout-ncol=2 #fig-rf-roi}
+![Without fixturing: the ROI stays at the reference position, with only a sliver of the hole poking in](figures/roi_and_fixturing/roi_unfixed.png){#fig-rf-roi-a}
+
+![With fixturing: the ROI sits squarely on the hole; the cross marks the measured hole center](figures/roi_and_fixturing/roi_fixed.png){#fig-rf-roi-b}
+
+Unfixtured versus fixtured ROI on the same current scene. After fixturing, the ROI center differs from the true hole position by only 0.527 px.
+:::
+
+The fourth step measures the hole inside the fixtured ROI with `EllipseLocator`: center error 0.73 px, radius error 0.18 px (measured 17.82 px against a ground truth of 18 px) — the same level of accuracy as measuring directly on the reference image; fixturing has consumed almost none of the accuracy budget.
+
+What truly deserves vigilance is the result on the unfixtured side. Intuitively, with the ROI off by 35.66 px, the measurement should simply fail; in reality `EllipseLocator` returns **rc=0** — because a short arc of the hole still pokes into the ROI's edge (@fig-rf-roi-a), 12 of the 36 search lines grab a point, and the fitter dutifully fits those 12 points into a circle: center off the ground truth by 39.4 px, radius 23.95 px. This is a textbook **silent failure**: the return code is normal, the result fields are all populated, yet the numbers are garbage. It is far more dangerous than an outright error — an error stops the line and raises an alarm, while garbage numbers flow into the pass/fail logic, judging bad parts good or good parts bad. The engineering countermeasure is to give the measurement **structural guards**: the effective point count (12/36 is far below a healthy value), the fit score, the radius's deviation from the expected value — if any one of them is out of bounds, the measurement is declared invalid, and the return code is never trusted alone.
+
+## Two Routes: Move the ROI or Move the Image {#sec-rf-two-routes}
+
+Fixturing has a second route — the same "tempting detour" discussed in @sec-geometric_transforms: leave the ROI alone, warp the entire current image back to the reference pose by the inverse of the fixturing matrix, then measure with the original ROI as usual. This chapter implements the route with a hand-written bilinear inverse mapping (the same kind as the hand-written rotation in @sec-geometric_transforms); the result is @fig-rf-unrot: the part returns to the reference pose, the original ROI sits on the hole again, and the corners of the frame are left with the black borders of resampling.
+
+![The current image rotated back to the reference pose by the fixturing matrix, then measured with the original ROI. The part is back in place, but the black corners betray the cost of resampling the whole frame.](figures/roi_and_fixturing/scene_unrotated.png){#fig-rf-unrot}
+
+Mapping the measurement from the rotated-back image's coordinates into the current image and comparing the two routes: the centers differ by **0.153 px** and the radii by **0.004 px** — mathematically they were always the same transform, and the only difference left is interpolation noise. But the costs are wildly unequal: moving the ROI transforms a handful of geometric parameters (two numbers for the center, one for the radius), with negligible time; moving the image resamples all three hundred thousand pixels of the frame, and bilinear interpolation layers extra smoothing onto the edges, degrading the repeatability of edge localization (the case study in @sec-geometric_transforms quantified this degradation). The conclusion matches that chapter: **if you can move the ROI, don't move the image**. Moving the image is worthwhile in only two situations: the algorithm accepts only axis-aligned ROIs and cannot express an oriented inspection region; or multiple stations and multiple algorithms must share one common datum coordinate frame, where rotating back once is more manageable than fixturing in every stage separately.
+
+## SciVision Implementation {#sec-rf-scivision}
+
+The core of fixturing is two interfaces of `SciAxisTransform`:
+
+```cpp
+SCIMV::SciAxisTransform xform;
+SciMatrix M;
+SciPoint refPt(poseRef.x, poseRef.y), curPt(poseCur.x, poseCur.y);
+long rc = xform.Generate2DAlignMatrix(refPt, curPt,
+    (float)(-poseRef.deg), (float)(-poseCur.deg), &M);   // angles negated, see below
+
+SciROI fixedROI;
+rc = xform.AlignROI(measROI, M, &fixedROI);              // a circle ROI stays a circle
+```
+
+The four inputs of `Generate2DAlignMatrix` are, in order, the reference datum point `refPt`, the current datum point `curPt`, the reference angle, and the current angle; the output is the $3\times 3$ matrix `M` from the reference pose to the current pose. `AlignROI` pushes any `SciROI` through the matrix to obtain the fixtured ROI. The matrix can be validated with `TransformPointAndAngle`, which transforms a point and an angle at once — well suited to the self-check "the reference corner should land on the current corner".
+
+This chapter's experiment stepped into four pitfalls, recorded faithfully. **The first pitfall deserves the heaviest underline: the angle sign**. The angle convention of `Generate2DAlignMatrix` is **visually counterclockwise positive**; but in pixel coordinates the y axis points down, and the angle computed by `atan2(dy, dx)` is visually clockwise positive — the two differ by a minus sign. Pass the `atan2` result in directly and the rotation goes the wrong way: in this example the fixtured ROI lands **107 px** off, worse than no fixturing at all. The correct call passes `-poseRef.deg` and `-poseCur.deg`. Coordinate-frame handedness was emphasized in @sec-math_preliminaries; this is its most painful appearance yet.
+
+The other three pitfalls live in the locating and measuring stages. First, the all-in-one interface of `LineLocator` (search + fit in one call) consistently returns 120001015 in this scene; the two-step route of `LinePointsLocator` + `FitLine` is the one that works. Second, `FitLine` returns a garbage line with x=0 for strictly vertical point sets (the reference image's left edge has constant x) — a slope representation cannot express a vertical line; the remedy is to swap the points' x/y, fit, then swap the endpoints back. Third, the last two outputs of `EllipseLocator` (the effective-point array and the rejected-point array) look optional, but passing NULL makes the whole algorithm return 120001015 — all four output parameters must be passed as real objects. The complete project that generates all of this chapter's images and numbers lives in `code/roi_and_fixturing/`.
+
+::: {.industry-case}
+[Industry Case: Twenty-Three Measurements Sharing One Locate]{.case-title}
+
+A connector inspection station had 23 measurement items: pin pitch, housing edge distances, latch contours… Initially every item ran its own template-matching locate, the cycle time blew far past budget, and because each item's locating error was independent of the others, cross-item dimensions such as "pin to housing edge" jittered visibly. The retrofit: one shape-matching locate of the entire connector, with all 23 measurement ROIs transformed through one and the same fixturing matrix. Cycle time dropped by about 60%, and more importantly all items now share a single coordinate datum — the relative relationships between items are no longer polluted by their individual locating errors. The price is that locating quality becomes a **global single point of dependence**: if the locate fails or drifts, all 23 items go down together. The deployment therefore added a score threshold and failure retries (different parameters, different search region) to the locate, and the trend of the locating score across product batches was put under monitoring as well.
+:::
+
+## Summary {#sec-rf-summary}
+
+- **The standard pattern of fixturing is "locate once, benefit everywhere"**: one locate yields the current pose, and one rigid transform matrix drives all measurement ROIs to follow the part — in this chapter's experiment the fixturing error is 0.527 px, while the unfixtured ROI is off by 35.66 px.
+- **Fixturing uses a relative transform, so systematic bias in the locating feature cancels automatically**: in this example both locates carry a part-frame bias of about 2 px, which cancels exactly in the subtraction of the $R(\theta_c)\mathbf{b}$ terms; what eats accuracy is angle error and random noise, not constant bias.
+- **Silent failure is more dangerous than an error**: measuring the hole with the unfixtured ROI returns rc=0, yet with only 12/36 points and a center off by 39.4 px. Measurements must be guarded by structural checks — point counts, scores, parameter plausibility — and never by the return code alone.
+- **If you can move the ROI, don't move the image**: the move-the-ROI and rotate-the-image routes agree to 0.153 px, but the latter pays an extra full-frame resampling and interpolation smoothing. Move the image only when the algorithm cannot handle oriented ROIs, or when multiple stations must share one datum frame.
+- **The angle convention is fixturing's pitfall number one**: `Generate2DAlignMatrix` takes visually counterclockwise as positive, so the result of pixel-coordinate `atan2` must be negated before being passed in — with the wrong sign, this example was off by 107 px.
+
+For a systematic treatment of pose estimation and rigid and affine alignment in industrial measurement, see the book by Steger et al. [@Steger2018].
