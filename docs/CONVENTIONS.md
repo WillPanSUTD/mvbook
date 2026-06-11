@@ -36,6 +36,7 @@
 - SciSvHistogram::CaculateHist 的 stdValue 是 bin 计数的 std 而非灰度 std——灰度统计需自算
 - SciSvRotationShift 无插值模式参数（实测为双线性）；插值对比需手写 NN/双线性；SciSvSampling 提供 6 种插值模式
 - IFFT 输出 8U 时被 min-max 归一化——需请求 SCI_IMAGE_32F 自行钳位；ApplyFFTGeneric 的幅度图为线性归一化（近黑），日志谱自行计算
+- SciSvFeatureMatch/SciSvColorMatch 的 Create*Model 的 mask **必须传默认构造的 UNDEF ROI**：传 GenRect1 全图矩形会报"特征点不足"(122406005)或导致后续匹配失败(122407002)。FindFeatureImageModel 即使 matchCount>1 也只返回 1 个实例（多实例需找到→抹除→再找）；旋转实例需 matcherThreshold≤20。GetFeatureImagePoints 则相反，需要矩形 ROI（UNDEF 报 122406101）。FindColorImageModel 的 angleExtent=0 会间歇性报 122407002，用 ≥10
 
 ## 验证门槛（每章完成时）
 - `pwsh scripts/build-zh.ps1` 与 `build-en.ps1` 全绿（HTML+PDF）
