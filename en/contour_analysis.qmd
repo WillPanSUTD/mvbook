@@ -1,5 +1,155 @@
 # Contour Analysis {#sec-contour_analysis}
 
-::: {.callout-note}
-This chapter has not been written yet. See the design document for planned content.
+Blob analysis in @sec-blob_analysis treats a target as a clump of pixels to be tallied — area, centroid, inertia axes — answering questions about "this lump of stuff". But many industrial problems do not ask about the lump; they ask about the **boundary**: how far does this stamped part's outline deviate from the drawing? Is the notch depth within tolerance? Are there burrs along the edge? The representation needed here is the **contour** — an **ordered string of subpixel points** laid out one after another along the target's boundary. Ordered means you can walk the boundary point by point, segment it, and localize defect positions; subpixel means accuracy is not nailed down by the pixel grid. The contour is the high-resolution language of defect detection and shape measurement: the region tells you "how much" of a target there is, the contour tells you "what it looks like".
+
+This chapter runs all of its experiments on a pair of synthetic scenes (@fig-ca-scene): a 480×360 frame containing a rounded-rectangle plate (300×180, corner radius 28) with two rectangular notches 20 px deep along its top edge — this is the **standard part (the master)**; the **test part** is nearly identical but hides two defects: notch B on the right is deformed (depth 20→12 px, i.e. an 8 px deviation), and there is a Gaussian bump about 4 px high near y=210 on the right edge. The scenes are rendered with 3×3 supersampling anti-aliasing (subpixel extraction needs smooth gray transitions) and overlaid with Gaussian noise of σ=4 (seeds 7/11, guaranteeing reproducibility). We will extract both parts' contours, measure features, perform smoothing/resampling/segmentation operations, and finally compare the test part against the master point by point — letting the two defects surface on their own.
+
+::: {layout-ncol=2 #fig-ca-scene}
+![The standard part (master)](figures/contour_analysis/scene_master.png){#fig-ca-scene-a}
+
+![The test part](figures/contour_analysis/scene_test.png){#fig-ca-scene-b}
+
+The synthetic test scenes. (a) The standard part: a rounded-rectangle plate with two 20 px deep notches along the top edge; (b) the test part: notch B shallows to 12 px (a side-by-side look shows the right notch is visibly shallower), and there is a bump of about 4 px near y≈210 on the right edge — nearly imperceptible to the naked eye.
 :::
+
+## Contour Extraction {#sec-ca-extraction}
+
+Contour extraction stands on the shoulders of edge detection (@sec-edge_detection): edge detection outputs a map of "which pixels are edges", with no ordering among the pixels; contour extraction then does two more things — **linking**, which strings adjacent edge pixels into chains, and **subpixel refinement**, which walks each chain and refines every position from whole-pixel to subpixel (the same idea as the subpixel section of @sec-edge_detection: parabolic interpolation over the three magnitudes along the gradient direction; the Steger-style curve extractor introduced in that chapter outputs subpixel line contours directly). The product of linking is an ordered point list; the contour of a closed target joins head to tail into a loop.
+
+The experiment extracts with subpixel Canny over a full-image ROI (hysteresis thresholds 20/40, smoothing coefficient 2.0). The key parameter is the **minimum contour length** `minLen=200`: noise at σ=4 spawns plenty of spurious contours a few broken pixels long across the background, and the length filter sweeps them all away — in the end the master and the test part each retain exactly **1** closed contour. The master contour has **956 points, perimeter 978.9**; the test part **798 points, perimeter 817.9**. Note that the difference between these two numbers is far larger than the defect size: the point count depends on how the chain runs and on the noise realization — **two extractions of the same shape need not, and are not required to, yield the same point count** — the comparison algorithm later works by "nearest distance" and does not require the two contours' points to be aligned.
+
+::: {.column-margin}
+Region and contour are two representations of the same target and can be converted into each other: taking the boundary of a region yields a contour, filling a closed contour yields a region. But how "reachable" the information is differs completely — connectivity and hole counts are best computed on regions, local boundary deviations and per-segment geometry on contours. Choosing a representation is choosing the language of the problem.
+:::
+
+@fig-ca-contours overlays the two contours back onto the originals: green for the master, orange for the test part. The subpixel point strings hug the centerline of the gray transition band, smooth and continuous around the rounded corners — evidence that the subpixel information supplied by the 3×3 supersampled rendering has been faithfully recovered.
+
+![The extracted contours of both parts. Left: the master (green, 956 points); right: the test part (orange, 798 points). `minLen=200` filtered out every noise contour, leaving each image with a single closed contour.](figures/contour_analysis/contours.png){#fig-ca-contours}
+
+## Contour Features {#sec-ca-features}
+
+A closed contour carries a full suite of geometric quantities mirroring the Blob features. The **perimeter** is the sum of distances between adjacent points; the **area** needs no pixel filling and counting — Green's theorem turns the region integral into a loop integral along the boundary (i.e. the shoelace formula), so the ordered point list yields the area directly. The **center** is the geometric midpoint of the bounding box, the **gravity (centroid)** is the center of mass of the enclosed region, and the **orientation** comes from the principal axis of the second-order moments. Two dimensionless shape factors: **circularity** measures closeness to a circle (1 for a circle; the more elongated or the more concave notches, the smaller); **rectangularity** is the ratio of the area to the area of the smallest enclosing rectangle. The measured values for the master contour:
+
+| Feature | Measured value |
+|---|---|
+| Area | 51998.1 px² |
+| Perimeter | 978.93 px |
+| Center | (240.53, 180.53) |
+| Gravity | (240.46, 182.74) |
+| Orientation | −0.07° |
+| Circularity | 0.602 |
+| Rectangularity | 0.959 |
+| Smallest enclosing rectangle | 180.4 × 300.4 @ −90° |
+
+: Measured features of the master contour (`SciSvContourFeature`) {#tbl-ca-features}
+
+This table is itself a self-check: the plate is designed as 300×180 and axis-aligned; the measured smallest enclosing rectangle is 180.4×300.4 at orientation −0.07°, matching the design; the rectangularity 51998.1/(180.4×300.4)=0.959 falls short of 1 by exactly the part "bitten off" by the two notches and four rounded corners; the gravity y=182.74 sits about 2.2 px below the center y=180.53 — the top notches carved away material above, so the centroid moved down accordingly. The difference between center and gravity precisely encodes the shape's asymmetry.
+
+::: {.column-margin}
+Definitions of circularity vary from library to library: some take $4\pi A/P^2$, others take $A/(\pi r_{\max}^2)$ ($r_{\max}$ being the maximum distance from the center to the contour). The two definitions give different numbers for the same shape, so **comparing circularity across libraries is meaningless** — being self-consistent within one production line is enough.
+:::
+
+These features stand to the Blob features (@sec-blob_analysis) as the "boundary edition" to the "region edition": numerically they should agree, but the contour edition is more accurate thanks to its subpixel point list, and it depends only on the boundary itself — when two targets stick together into one Blob at the region level, their individual contours may still be cleanly separable. An honest note: the current SDK has **no curvature API**; when curvature is needed (e.g. detecting sharp corners, assessing rounded-corner quality), compute it yourself on the smoothed contour — dividing the change rate of the tangent angle between adjacent points by the arc length (or fitting local circles to the point list) gives a discrete curvature estimate.
+
+## Contour Operations {#sec-ca-operations}
+
+Before measurement and comparison, three classes of preprocessing operations on contours are often needed.
+
+**Smoothing**: a sliding-window average over the point coordinates. The experiment uses window 11, and the master contour's perimeter shrinks from **978.93 to 965.58** (about 1.4%). This shrinkage is not an error but the very nature of smoothing: noise makes the point list jitter back and forth around the true boundary, every jittered zigzag is high-frequency content, and the point-by-point summed perimeter charges the length of every zigzag; smoothing is low-pass filtering (what @sec-spatial_filtering did to images, replayed on a 1D point list), the high-frequency jitter gets filtered out, and the perimeter naturally shortens. The engineering corollary: **the perimeter is systematically inflated by noise — either smooth before measuring it, or fix the smoothing parameters to guarantee comparability**.
+
+**Resampling**: reducing the 956 points to a specified count. The experiment resamples with a target count of 200, yielding **200 points** approximately equidistant along the contour — bounding the cost of subsequent per-point computations, or providing uniform samples for fitting. There is a parameter-semantics trap here; see @sec-ca-scivision.
+
+**Segmentation**: cutting the contour into line segments and circular arcs by geometric character. The master contour segments into **28 segments = 25 lines + 3 arcs** (@fig-ca-ops: line segments in green, arc segments in red, resampled points as white dots): the straight sides, the notch walls, and the bottom edge decompose into line segments, and the rounded corners are recognized as arcs. The segment count and the line/arc classification are sensitive to the smoothing amount and the two distance thresholds (short arcs may get split into short lines — in this example only three of the four rounded corners came out as whole arcs), so the parameters must be tuned to the feature size. The value of line/arc decomposition lies downstream: each line segment can be fitted for direction and position, each arc for center and radius — the "contour" is upgraded into a **geometric drawing** with annotatable dimensions, paving the way for geometric measurement and robot trajectory programming.
+
+![Operation results on the master contour: after segmentation, line segments in green and arc segments in red (28 segments = 25 lines + 3 arcs); the white dots are the result of resampling to 200 points, approximately equidistant along the contour.](figures/contour_analysis/contour_ops.png){#fig-ca-ops}
+
+## Contour Comparison: Defect Detection {#sec-ca-comparison}
+
+The climax of this chapter: compare the test part's contour against the master's point by point, letting the locations whose deviation exceeds the tolerance reveal themselves automatically. The principle takes three steps — **registration**: transform the master contour into the test part's coordinate frame using reference points and reference angles; **per-point nearest distance**: for every point of the test contour, find its nearest distance to the aligned master contour; **threshold judgment**: points whose deviation exceeds the tolerance `maxDis` are flagged as out-of-tolerance, and the presence of any such point means NG. This is exactly the image-based check of the **profile tolerance** in GD&T: the actual contour is required to fall within a tolerance band of `maxDis` on either side of the theoretical contour.
+
+The experiment uses `maxDis=2` px. The workpiece pose is identical in both scenes (equivalent to a positioning system pre-aligning the part on the line), so the same reference point and reference angle are passed for an identity registration. The results:
+
+- **Maximum deviation 8.005 px @ (303.5, 102.7)** — the location is precisely the deformed notch B, and the magnitude matches the designed 8 px deviation almost to the digit; verdict: **NG**.
+- The mean per-point deviation is **0.41 px** — outside the defect segments, two independently imaged, independently extracted contours hug each other to within half a pixel. That is the accuracy backbone of the subpixel pipeline.
+- Two defect segments are localized automatically: **segment #1 pts[1..32]** (peak 8.005 px, notch B) and **segment #2 pts[204..226]** (peak 3.635 px, i.e. the roughly 4 px bump on the right edge). `GetOverThresholdContours` likewise outputs **2 segments** of out-of-tolerance contour.
+
+@fig-ca-compare rewards a color-by-color reading: blue is the aligned master contour — the "theoretical shape"; the test contour is colored by deviation, green for ≤1 px, yellow for 1–2 px, red for >2 px; the red cross marks the maximum-deviation point. The two red patches sit exactly over notch B and the right-edge bump, while the rest of the contour is almost entirely green. That 4 px bump the naked eye could barely make out in @fig-ca-scene-b has nowhere to hide on the deviation map — **contour comparison turns "finding defects" into "reading a thermometer"**.
+
+![Contour comparison result. Blue: the aligned master contour; the test contour is colored by deviation (green ≤1 px, yellow 1–2 px, red >2 px); the red cross is the maximum-deviation point, 8.005 px, at the deformed notch B. The 4 px bump on the right edge is likewise captured by a red segment.](figures/contour_analysis/contour_compare.png){#fig-ca-compare}
+
+::: {.column-margin}
+The per-point nearest distance is a one-way measure: it only asks "how far is the test point from the master", never the reverse. If the test part is **missing** a stretch of contour (e.g. a chip-out), the test points can still all be close to the master — a strict shape distance (such as the Hausdorff distance) takes the maximum over both directions. In practice the two defect classes are commonly covered by "running the comparison once in each direction".
+:::
+
+Finally, the most important lesson of this section: **where does the registration reference point come from**. A seemingly convenient approach is for each part to use its own centroid — the master's centroid for the master, the test part's centroid for the test part; after all, the centroid comes out for free. The experiment walked that path too: the extra material from the shallowed notch B drags the test part's centroid off by about 1.5 px, and that 1.5 px gets baked into the deviation of **every** point — the maximum deviation inflates from 8.005 to **9.34 px**, the mean deviation rises from 0.41 to **1.38 px**, and large stretches of intact regions turn yellow. The root cause is a systematic risk: **using the object under inspection to locate itself** — the defect shifts the centroid, the misplaced centroid amplifies the deviations, the deviations get read back as a bigger defect, and the measurement is contaminated by the thing being measured. The correct practice is for the reference point to come from external positioning: a fixture, locating pins, or template matching on **regions not under inspection** (the locating-datum issue discussed in @sec-roi_and_fixturing resurfaces here). The bigger the defect, the more this discipline matters.
+
+## SciVision Implementation {#sec-ca-scivision}
+
+This chapter's pipeline covers four classes. Extraction uses `SciSvContourExtraction`:
+
+```cpp
+SCIMV::SciSvContourExtraction ext;
+SciContourArray mAll;
+long rc = ext.ExtractContours(srcM, fullROI, /*precision subpixel*/0, /*method canny*/1,
+    /*filterCoeff*/2.0, /*lowThreshold*/20, /*highThreshold*/40,
+    /*minContourLength*/200, /*maxContourLength*/100000, &mAll);
+```
+
+`precision=0` outputs subpixel contours; `method=1` selects the Canny route, with `filterCoeff` as its smoothing scale and the two thresholds as the hysteresis thresholds; `minContourLength=200` is the filtering gate against noise contours. Features use `SciSvContourFeature`, one call per feature:
+
+```cpp
+SCIMV::SciSvContourFeature feat;
+feat.GetContourArea(mC, &area);
+feat.GetContourPerimeter(mC, &perim);
+feat.GetContourCenter(mC, &center);
+feat.GetGravityAndOrientation(mC, &gravity, &orient);
+feat.GetContourCircularity(mC, &circ);
+feat.GetContourRectangularity(mC, &rectg);
+feat.GetSmallestRect(mC, &rcCenter, &rw, &rh, &rang);
+```
+
+Operations use `SciSvContourOperation`:
+
+```cpp
+SCIMV::SciSvContourOperation op;
+op.SmoothContours(mOne, /*window*/11, &smoothed);
+op.SampleContour(mOne, /*method target count*/1, /*sampleSize*/200.0, &sampled);
+op.SegmentContours(mOne, /*smooth*/5, /*maxLineDistance1*/4.0f,
+                   /*maxLineDistance2*/2.0f, &segs, &segType);
+```
+
+The two distance thresholds of `SegmentContours` control the permissible deviation of line-segment fitting, and the output `segType` labels each segment's type (0=line, 1=arc). Comparison uses `SciSvContourContrast`:
+
+```cpp
+SCIMV::SciSvContourContrast cmp;
+rc = cmp.ContrastContour(tOne, mOne, /*normRefPt*/refPt, /*actRefPt*/refPt,
+                         /*normAng*/refAng, /*actAng*/refAng, /*maxDis*/2.0, /*outputMode*/0,
+                         &maxPair, &maxOff, &results, &minPair, &minOff, &avgOff, &allOff);
+SciContourArray overs;
+cmp.GetOverThresholdContours(&overs);   // directly fetch the over-tolerance contour segments
+```
+
+There are two reference points and two angles: `norm*` describes the master's pose, `act*` the test part's pose, and the registration transform is derived from their difference — the poses are identical in this example, so the same values are passed. Pitfalls stepped on in practice (already recorded in the engineering conventions):
+
+- **Only the scalar outputs of `outputMode=0` are reliable.** With `outputMode=3`, `maxOff` is a meaningless value and `results` misreports OK; the per-point `allPointsOffset` is complete in every mode.
+- **`avgPointsOffset` is unreliable**: the measured return is 4.003, while the true mean self-computed from `allPointsOffset` is 0.41 — compute the mean yourself.
+- **`SampleContour`'s `method=0/3` are upsampling**; only `method=1` downsamples to the target point count — pass 200 hoping to reduce points and you may receive more instead.
+- Some contour-related headers (`SciSvContourOperation`/`ContourContrast` etc.) **unconditionally `#define DLL_EXPORTS`** (an SDK slip); including them after the dllimport-style headers links fine.
+
+The complete project generating all of this chapter's images and numbers lives in `code/contour_analysis/`.
+
+::: {.industry-case}
+[Industry Case: Burr Detection on Seal Rings]{.case-title}
+
+After rubber seal rings come out of vulcanization molds, residual burrs along the parting line are the dominant defect, and the typical inspection scheme is exactly contour comparison: extract the ring's outer contour and compare it point by point against the standard contour; out-of-tolerance means burr. One production line's first-version scheme cut a corner by using the workpiece's own centroid as the registration reference point — fine with small burrs, but once a large chunk of burr appeared, the extra material dragged the centroid off, the aligned standard contour shifted wholesale, and **the intact edge on the opposite side** got flagged out-of-tolerance over large stretches; "phantom defect" alarms fired constantly and the re-judging workload stayed high. The revised scheme switched to the mold's own locating-pin holes as an external datum: first locate the workpiece pose from the two pin holes, then run the contour comparison — the false-alarm rate immediately dropped to negligible. The lesson matches this chapter's experiment exactly: the bigger the defect, the less it should be allowed to participate in registration — the registration datum must come from external features unaffected by defects.
+:::
+
+## Summary {#sec-ca-summary}
+
+- **A contour = an ordered string of subpixel boundary points**, the "boundary-side dual" of the Blob region representation: regions suit statistics and connectivity, contours suit boundary deviations, per-segment geometry, and high-accuracy measurement. The extraction pipeline is "edge detection → linking → subpixel refinement", with `minLen` length filtering in charge of sweeping away noise contours.
+- **Contour features correspond one-to-one with Blob features but with higher accuracy**: the area is integrated directly from the boundary via Green's theorem, the difference between gravity and center encodes shape asymmetry (in this chapter the top notches shifted the gravity down by 2.2 px), and the rectangularity 0.959 is self-consistent with the design. Shape factors like circularity are defined differently across libraries and must not be compared across them.
+- **Smoothing is low-pass filtering**: smoothing with window 11 took the perimeter from 978.93 to 965.58 — noise zigzags systematically inflate the perimeter, so perimeter measurement must fix its smoothing policy; segmentation decomposed the contour into 25 lines + 3 arcs, upgrading it into a dimensionable geometric description.
+- **Contour comparison = registration + per-point nearest distance + tolerance judgment**, the image-based implementation of profile-tolerance inspection: with a baseline deviation of 0.41 px, this chapter's experiment cleanly captured the 8 px notch deformation (measured 8.005 px) and the 4 px bump (measured 3.635 px), automatically localizing 2 defect segments.
+- **The registration datum is the make-or-break point**: registering on the test part's own centroid, the defect-induced 1.5 px centroid drift raised the maximum deviation from 8.005 to 9.34 and the mean from 0.41 to 1.38 — "using the object under inspection to locate itself" is a systematic risk, and the datum should come from external positioning: fixtures, locating holes, or regions not under inspection. @sec-defect_detection will generalize comparison-based defect detection to more general forms.
+
+For a more systematic treatment of subpixel contour extraction, contour segmentation, and contour-based measurement, see the book by Steger et al. [@Steger2018].
