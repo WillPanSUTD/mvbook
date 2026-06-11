@@ -1,5 +1,164 @@
 # Feature and Color Matching {#sec-feature_color_matching}
 
-::: {.callout-note}
-This chapter has not been written yet. See the design document for planned content.
+The matching methods of the previous two chapters share one trait: they are all **dense** — gray-value matching (@sec-template_matching) compares an entire template pixel by pixel, shape matching (@sec-shape_matching) compares an entire contour point by point, and pose (angle, scale) must be searched as explicit dimensions step by step, with cost growing as the range widens. This chapter introduces two kinds of matching that take a different road altogether. **Feature matching** compresses an image into a few dozen **keypoints**; what gets compared is no longer a patch of pixels but a sparse point set — when a part may appear at an arbitrary angle, or even at a different scale, its cost barely grows with the pose range. **Color matching** abandons geometry entirely: in a sorting task like "is this a red cap or a yellow cap," what matters is not where the part is or how far it has rotated, but **what color it is** — classifying by color statistics is more direct than any geometric matching.
+
+The two experiments of this chapter each use a set of synthetic data. The template for the feature-matching part is a $120\times 120$ "corner-rich" part (@fig-fc-input-a): a bright carrier plate with an asymmetric chamfer at the top-left corner, carrying a $4\times 3$ checkerboard texture patch, a dark through-hole, a bright locating pin, and a dark slot — corners everywhere. The search scene is $640\times 480$ (@fig-fc-input-b) and contains two instances: one lying flat at $(160,150)$ in the upper left, and one rotated by $30^\circ$ at $(450,300)$ in the lower right; the scene also contains two distractors of the same brightness as the part — a "plain plate" with only four outer corners and no internal structure whatsoever, and a disk — plus additive Gaussian noise of $\sigma=4$.
+
+::: {layout-ncol=2 #fig-fc-input}
+![Template: a corner-rich carrier-plate part](figures/feature_color_matching/template.png){#fig-fc-input-a}
+
+![Scene: two instances and two distractors](figures/feature_color_matching/scene.png){#fig-fc-input-b}
+
+Test data for the feature-matching experiment. (a) The $120\times 120$ template: the chamfer, checkerboard, through-hole, locating pin, and dark slot provide an abundance of corners, while the chamfer and the hole-pin layout break the symmetry; (b) the $640\times 480$ scene: one flat instance and one rotated by $30^\circ$, plus a plain plate and a disk of the same brightness as distractors, with noise $\sigma=4$.
 :::
+
+## Keypoints and Descriptors {#sec-fc-features}
+
+The first step of feature matching is to pick out a small number of "distinctive" points from the image. What makes a point distinctive? A pixel inside a flat region looks the same wherever its neighborhood is shifted — there is nothing to recognize; a point on an edge keeps a nearly unchanged neighborhood while sliding along the edge, so only one direction can be pinned down. Only a **corner** — a point where the gray value changes sharply along two independent directions — has a neighborhood that differs under every translation and can be uniquely "recognized." This is the same intuition as corners serving as salient contour points in @sec-shape_features: the detector scans the image for locations where the local "cornerness" is strongest and exceeds a threshold, and takes those as keypoints.
+
+Position alone is not enough — we must also be able to **recognize** the same point in another image. For this, a **descriptor** is computed over each keypoint's neighborhood: the gray-value or gradient distribution of the neighborhood is encoded into a feature vector that serves as the point's "fingerprint." The point pairs whose descriptors are closest across the two images become candidate **correspondences**. For the same corner to keep a similar fingerprint after rotation, the descriptor first estimates the dominant orientation of the neighborhood and rotates the neighborhood into a canonical orientation before encoding — this is where **rotation invariance** comes from: the angle is not found by exhaustive search but is "digested" by the descriptor.
+
+This is precisely where sparse matching turns the cost tables. Dense template matching must traverse the pose space: a grid of position $\times$ angle $\times$ scale, with a full-template comparison at every grid point — double the angle range and the cost doubles. Feature matching splits the pipeline into three steps: detect keypoints (once per image, independent of pose), compare a few dozen descriptors, and finally solve for the pose from the candidate correspondences — the pose space is never enumerated from start to finish. The candidate correspondences inevitably contain misrecognized **outliers**, so the pose is solved with RANSAC: repeatedly draw a minimal point set at random, fit a rigid (or similarity) transform, and count how many correspondences agree with that transform — the **inliers**; the transform with the most inliers wins, and the pose is refined by least squares over all inliers.
+
+::: {.column-margin}
+We already used RANSAC when fitting lines in @sec-geometric_primitives: amid data contaminated by outliers, "draw minimal samples at random, vote for a consensus" is far more robust than least squares. There the outliers were stray edge points; here they are misrecognized descriptor correspondences — the recipe is exactly the same.
+:::
+
+::: {.column-margin}
+A quick cost ledger: covering $360^\circ$ in this chapter's scene with gray-value matching at a $1^\circ$ step would require preparing 360 template poses and scanning each one; feature matching only detects keypoints once (38 in this scene), then finds correspondences among descriptor pairs on the order of $11\times 38$ — and however much wider the angle range gets, this bill does not change.
+:::
+
+There is no free lunch, of course: feature matching requires the template to have **enough detectable corners**. A smooth, textureless part (a disk, a plain plate) yields hardly any keypoints, and the model simply cannot be built — this is exactly why this chapter's template was deliberately designed to be "corners everywhere," and why that plain plate sits in the scene as a distractor.
+
+## Feature Matching Experiment {#sec-fc-experiment}
+
+Training on the template with the STABLE detector (threshold 20) yields **11 model feature points** (@fig-fc-points): they cluster at the checkerboard's grid crossings, the chamfer vertex, the hole and pin edges — the places of strongest cornerness. The same detector finds **38 keypoints** in the full scene — the two instances contribute most of them, while the plain plate's four outer corners and the disk's edge contribute several as well.
+
+![The 11 model feature points obtained by training (marked as black squares with white centers): concentrated at strongly corner-like locations such as the checkerboard crossings, the chamfer, and the hole and pin.](figures/feature_color_matching/template_points.png){#fig-fc-points}
+
+Matching results (@fig-fc-matches): the flat instance is located at $(160.14, 150.02)$, angle $-0.00^\circ$, scale $1.004$ — a position error of only **0.14 px** against the ground truth $(160,150,0^\circ)$; the rotated instance is located at $(450.73, 300.98)$, angle $30.52^\circ$, scale $1.014$ — an error of about **1 px / $0.52^\circ$** against the ground truth $(450,300,30^\circ)$. Note that we never told the matcher "what range the angle might be in" — the $30^\circ$ rotation was absorbed naturally by the descriptors and RANSAC; the scale output stays close to 1 throughout, consistent with the fact that the instances in the scene are not scaled, which serves as corroborating evidence that the result is sound. The rotated instance is slightly less accurate than the flat one, which is no surprise: after rotation the template pixels land at non-integer positions of the scene's pixel grid, so both the keypoint positions and the descriptors pick up interpolation-like perturbations.
+
+![Feature-matching results: white boxes show the solved poses, crosses mark the centers, and black squares with white centers are the scene keypoints. Both instances are framed accurately; note that **there are keypoints on the plain plate's four corners and on the disk's edge as well** — a single keypoint cannot tell "a corner of our part" from "a corner of any plate." The distractors caused no false detection, thanks to the geometric consistency enforced at the pose-solving stage.](figures/feature_color_matching/feature_matches.png){#fig-fc-matches}
+
+This experiment exposed two engineering realities that textbooks rarely write down but production lines cannot dodge.
+
+**First, single-instance semantics.** Even with `matchCount` set to 2, `FindFeatureImageModel` **returns only 1 instance per call** — RANSAC picks the single transform with the most inliers, and in its eyes the second-best instance's correspondences are just a pile of outliers. To find multiple instances, the only way is "find one → erase it from the image (paint it over with background gray) → search again in what remains," iterating. The two boxes in @fig-fc-matches are exactly the result of two rounds of find-erase-refind.
+
+**Second, the matcher threshold versus the inlier rate.** `matcherThreshold` (range $[1,100]$) sets the minimum quality required to accept a match. The flat instance hits on the first try at a lenient setting (60); the rotated instance only shows up after relaxing the threshold to **10** — the descriptor degradation caused by rotation leaves fewer reliable correspondences and a lower inlier rate, falling short of the high threshold. Yet relaxing the threshold too far lets garbage matches in — a trade-off that must be calibrated empirically against the actual pose distribution of incoming parts.
+
+Finally, back to that detail in @fig-fc-matches worth facing honestly: keypoints really do grow on the distractors. The detector only recognizes "cornerness," not "whose corner it is"; at the descriptor level, the plain plate's four corners look rather similar to the outer corners of the part's carrier plate, and individual candidate correspondences may well connect to them. The match was not led astray in the end because **the pose is determined by the geometric consistency of the point group**: no matter how those four corners of the plain plate are arranged, they can never make all 11 model points fall into place at once. The robustness of sparse matching lies not in the accuracy of any single point, but in the agreement of the group.
+
+## Representing and Matching Color {#sec-fc-color}
+
+Switch scenes: red, green, blue, and yellow bottle caps stream past on a conveyor, and the task is to sort them. Geometry is completely irrelevant here — the caps are all round — what matters is only the color. The most naive approach treats a region's mean color as a three-dimensional vector $(R,G,B)$, computes the Euclidean distance to each reference color, and lets the nearest one win.
+
+There is a mine buried in this approach: **RGB couples brightness and chromaticity together**. Take the same red cap and dim the lighting by thirty percent — the three components of $(R,G,B)$ shrink in nearly equal proportion, the color vector slides along the ray toward the origin, and its Euclidean distance to the reference color grows, even though to the human eye it is "still that same red." On a production line, lamp tubes age, voltage fluctuates, and workpieces sit at varying distances from the lights — brightness is never a constant; sorting by raw RGB distance amounts to betting the classification threshold on the stability of the illumination.
+
+The fix is to **divide the brightness out** of the color, keeping only the "ratio of the colors" — this is **chromaticity**. The simplest chromaticity coordinates are normalized RGB:
+
+$$
+r = \frac{R}{R+G+B}, \qquad g = \frac{G}{R+G+B},
+$$
+
+(with $b$ given by $r+g+b=1$). Multiply all three components by a common gain and the numerator and denominator scale together — $(r,g)$ does not budge. A linear brightness change is canceled exactly, the same idea by which NCC cancels the illumination gain through normalization (@sec-template_matching), replayed in color space. The separation of hue H, saturation S, and value V in HSV space (already used for color thresholding in @sec-thresholding) is another realization of the same idea, with equivalent engineering effect.
+
+::: {.column-margin}
+The geometric picture: in RGB space, points of "same color, different brightness" line up on a ray through the origin; chromaticity normalization projects each ray onto a single point on the plane $R+G+B=\text{const}$. Classification is done on this plane, with the brightness dimension folded away entirely.
+:::
+
+The color matcher is used **one model per class**: train one color model for each reference color, score the region under test with every model, and the highest score gives the predicted class. Whether its internal color representation is chromaticity-like is something the manual may never say outright — but we can interrogate it with an experiment.
+
+## Color Matching Experiment {#sec-fc-color-exp}
+
+The reference samples are four bottle-cap color patches (red/green/blue/yellow, each with $\pm 10$ uniform noise added per pixel per channel, @fig-fc-refs). The test set is a $3\times 4$ grid (@fig-fc-cmatches): the four columns correspond to the four colors, and the three rows multiply the caps' brightness by $0.8\times$, $1.0\times$, and $1.2\times$ respectively — simulating $\pm 20\%$ fluctuations in illuminance and reflectance.
+
+![The four reference color patches: red, green, blue, and yellow bottle caps, one color model trained for each.](figures/feature_color_matching/color_refs.png){#fig-fc-refs}
+
+![Color-matching results: each patch is outlined in the reference color of its predicted class (row brightness from top to bottom $0.8\times/1.0\times/1.2\times$). All 12 patches are classified correctly; not one carries the diagonal line that would mark a misclassification.](figures/feature_color_matching/color_matches.png){#fig-fc-cmatches}
+
+The classification result is clean: **12/12 correct**, with true-class scores falling between 81.7 and 92.9 and an average margin over the strongest wrong class of about **40 points** — not a narrow win but a rout.
+
+The real point of this experiment, however, is not the accuracy but the **brightness sweep**. Averaging the true-class scores by row:
+
+| Brightness | $0.8\times$ | $1.0\times$ | $1.2\times$ |
+|:---|:---:|:---:|:---:|
+| Mean true-class score | 91.0 | 89.9 | 84.1 |
+
+: True-class score versus brightness (mean over the 4 patches in each row) {#tbl-fc-bright}
+
+With brightness swinging $20\%$ up and down, the score curve is nearly flat — a maximum drop of only **5.8 points**. If the matcher used raw RGB distance internally, a $\pm 20\%$ brightness change would push the color vector quite far from the reference, and the score should slide substantially; the flat curve points to a different conclusion: **this SDK's color matching behaves close to a chromaticity space, not raw RGB distance**. The slight dip in the $1.2\times$ row also has a sound explanation: the yellow cap's R-channel reference value is 210; multiplied by $1.2$ it reaches 252, already brushing the ceiling of 255, and with $\pm 10$ noise added it gets clipped — saturation genuinely shifts the chromaticity, so the points docked are docked for good reason.
+
+One methodological detail deserves to be spelled out. We also ran two hand-written baselines: classification by **raw RGB distance** on the disk means, and by **chromaticity distance** — both also scored 12/12. This tells us the four-color sorting task is simply too easy: red, green, blue, and yellow sit far apart in hue, and $\pm 20\%$ brightness is not enough to make raw RGB stumble, so **accuracy as a metric has zero discriminating power on the question "is the SDK chromaticity-based."** What can separate the two hypotheses is the shape of the score curve: the raw-RGB hypothesis predicts scores sliding visibly with brightness, the chromaticity hypothesis predicts a flat curve — and the measurements side with the latter. When designing an experiment, make the competing explanations issue **different predictions**; otherwise even the prettiest numbers are mere self-congratulation.
+
+## SciVision Implementation {#sec-fc-scivision}
+
+Feature matching is handled by `SCIMV::SciSvFeatureMatch`, in two steps — training and search:
+
+```cpp
+SCIMV::SciSvFeatureMatch fm;
+SciROI mask;                              // default-constructed = UNDEF, meaning the whole image (it must be!)
+SciMatchModel model;
+fm.CreateFeatureImageModel(tmplImg, mask,
+        SCI_FEATUREMATCH_DETECTOR_STABLE,   // detectorMethod: 0=STABLE 1=FAST 2=EDGEPOINT
+        SCI_FEATUREMATCH_DESCRIPTOR_STABLE, // descriptorMethod
+        /*sampleStep*/ 1,                   // sampling step: 1/2/4 — larger means sparser points, faster
+        /*scaleRange*/ 0,                   // scale levels 0..3, 0 = no scale expansion
+        /*detectorThreshold*/ 20,           // corner-response threshold [1,255]; higher means fewer points
+        &model);
+SciFeaturePointArray pts;
+fm.GetFeatureModelPoints(model, &pts);      // 11 model feature points in this example
+
+SciPointArray centers; SciVarArray angles, scales;
+fm.FindFeatureImageModel(sceneImg, roi, model,
+        SCI_FEATUREMATCH_MATCHER_STABLE,
+        /*matcherThreshold*/ 20,            // match-quality floor [1,100]; the rotated instance needed 10 in practice
+        /*matchCount*/ 2,                   // note: still returns only 1 instance in practice
+        &centers, &angles, &scales);
+```
+
+On the training side the key balance is between `detectorThreshold` and `sampleStep`: too few points starve RANSAC of material, too many are slow and bring in low-quality descriptors; `scaleRange` only needs to be opened up when the part's distance may vary (e.g., the camera height is not fixed). On the search side, `matcherThreshold` is the inlier-rate gate discussed in @sec-fc-experiment. The returned `angles` follow the mathematical positive direction (counterclockwise positive); to draw the pose in image coordinates with the y-axis pointing down, negate and convert — the same convention pitfall as in gray-value matching (@sec-template_matching).
+
+Color matching is handled by `SCIMV::SciSvColorMatch`:
+
+```cpp
+SCIMV::SciSvColorMatch cm;
+SciROI cmask;                             // likewise must be UNDEF
+SciMatchModel cmodel;
+cm.CreateColorImageModel(refImg, cmask,
+        /*pyramidLevel*/ -1,              // -1 = choose the number of pyramid levels automatically
+        SCI_COLOR_SENSITIVITY_HIGH,       // color sensitivity 0..2
+        &cmodel);
+
+SciPointArray ctr; SciVarArray ang, score;
+cm.FindColorImageModel(gridImg, cellROI, cmodel,
+        /*minScore*/ 1, /*matchCount*/ 1, /*overlapRatio*/ 50,
+        /*startAngle*/ 0, /*angleExtent*/ 10, /*angleStep*/ 1,  // extent must be >= 10
+        &ctr, &ang, &score);
+```
+
+For classification, call `FindColorImageModel` once per model on each ROI under test and take the highest score; a model returning "no match" (122407002) on a region of a different color is normal — just treat it as a score of 0.
+
+Four pitfalls hit in practice, recorded as they happened:
+
+- **The mask must be passed as UNDEF.** The `mask` parameter of both `Create*Model` calls must be a **default-constructed SciROI** denoting the whole image; passing a `GenRect1` full-image rectangle makes feature matching report "insufficient feature points" (122406005), while color matching trains "successfully" but then fails at matching (122407002).
+- **`FindFeatureImageModel` has single-instance semantics.** However large `matchCount` is, only 1 instance comes back; multiple instances must be handled at the application level with the "find → erase → find again" iteration.
+- **`GetFeatureImagePoints` demands a rectangular ROI instead.** Exactly the opposite of Create: give it an UNDEF ROI and it reports 122406101; you must pass a full-image rectangle `GenRect1(0,0)-(W,H)` (bottom-right corner exclusive). Never assume ROI semantics are uniform across APIs of the same family.
+- **`angleExtent` of `FindColorImageModel` must not be 0.** Even though the patches are plainly unrotated, `angleExtent=0` returns 122407002 **intermittently**; passing $\ge 10$ everywhere made it stable. Intermittent failures are harder to track down than steady ones — when you meet one, suspect boundary-value parameters first.
+
+The complete runnable project is located at `code/feature_color_matching/`.
+
+::: {.industry-case}
+[Industry Case: Lighting Drift in Terminal Color Sorting]{.case-title}
+
+A connector factory sorted terminals by housing color; the first version classified with fixed threshold boxes in RGB space. After months of operation the misclassification rate crept up month by month, and the investigation traced it to aging fluorescent tubes on the shop floor causing a combined drift in color temperature and illuminance: the RGB threshold boxes had been calibrated under the lighting of acceptance day, and once the lamps changed, the color vectors translated wholesale out of the boxes. The fix came in two steps: on the feature side, switch classification to chromaticity coordinates (normalized RGB), isolating the brightness dimension up front; in addition, fix a white reference tile in a corner of the field of view and recompute the **white balance** gains from its measured RGB every shift, correcting the residual color-temperature drift. After the retrofit the misclassification rate fell back and stabilized. Two lessons: a color task must isolate the "brightness channel" out of its features; and the system needs a **"white" that can be recalibrated over time** — the illumination never stops changing, and an environment that changes demands a reference that can change with it.
+:::
+
+## Summary {#sec-fc-summary}
+
+- **Feature matching = keypoints + descriptors + geometric consistency**: detect sparse keypoints of strong cornerness, build candidate correspondences with rotation-normalized descriptors, and let RANSAC vote out the pose amid outliers — the pose space is never enumerated, so large angles and scale changes cost far less than dense matching. This chapter's experiment: 11 model points against 38 scene points, flat-instance error 0.14 px, $30^\circ$ instance about 1 px / $0.52^\circ$.
+- **The robustness of sparse matching lies in the agreement of the group, not the accuracy of any single point**: keypoints grow on distractors too, and only the geometric consistency of the point group keeps them out of the pose; the price is that the template must be corner-rich — smooth, textureless parts need not apply.
+- **Engineering realities**: `FindFeatureImageModel` returns one instance per call, so multiple instances require "find-erase-refind"; `matcherThreshold` is an inlier-rate gate, and pose-degraded (rotated) instances need a relaxed threshold to be hit at all.
+- **Classify color by chromaticity, not raw RGB**: chromaticity coordinates like the normalized $r=R/(R+G+B)$ divide brightness out of color, which is what keeps classification stable under lighting fluctuations; measured on this SDK, the true-class score dropped only 5.8 points across a $\pm 20\%$ brightness sweep — behavior close to a chromaticity space.
+- **Design experiments with discriminating power**: even the raw-RGB baseline aces the four-color sorting task, so accuracy cannot separate the hypotheses; what can is the shape of the score curve versus brightness — only when competing hypotheses issue different predictions do the data get a say.
+
+Feature points, descriptors, and color-based recognition are treated more systematically in the book by Steger et al. [@Steger2018].

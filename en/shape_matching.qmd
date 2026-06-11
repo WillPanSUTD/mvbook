@@ -1,5 +1,136 @@
 # Shape Matching {#sec-shape_matching}
 
-::: {.callout-note}
-This chapter has not been written yet. See the design document for planned content.
+The previous chapter (@sec-template_matching) crowned NCC as the workhorse of industrial localization, and also exposed its boundary at the end: NCC's invariance covers **linear** illumination only. On a production line, at least two regular visitors step over that boundary. The first is **nonlinear illumination** — specular highlights, oil films, and local shadows warp the gray-value mapping into an arbitrary curve, and "subtract the mean, divide by the standard deviation" is powerless against it. The second is **occlusion** — when a gripper, a carrier tape, or a neighboring workpiece covers part of the part, the covered pixels still enter NCC's summation at full weight, and tens of points of score evaporate in an instant. Both failures share one root cause: gray-value matching compares **the gray value of every single pixel**, and gray values are precisely the least stable thing in an image. The way out is to change what we compare — not gray values, but **shape**: abstract the template into a set of edge points (position + gradient direction), and at match time check only whether the image's gradient direction agrees at those points. This is **shape-based matching**, the most interference-resistant localization algorithm in commercial vision libraries.
+
+This chapter keeps the experimental paradigm of the previous one. The template is a $70\times 70$ D-shaped keyway flange (@fig-sm-input-a): a disk of radius 30 px with a D-shaped flat cut on the right, a keyway opened at the top, and a through-hole offset to the lower left — the flat, the keyway, and the hole join forces to break **rotational symmetry**. That "joining of forces" is not innate but a design iteration bought with one failure; @sec-sm-template-design tells the story. The search image is $480\times 360$ (@fig-sm-input-b) and contains four instances: upper left lying flat at $(90,90,0^\circ)$; upper right rotated $25^\circ$ at $(340,100)$; lower left at $(120,265,0^\circ)$ resting on a **cluttered textured backing plate** of alternating light and dark; lower right at $(350,265,-90^\circ)$ with a horizontal bar **occluding about 33%** of its area. The scene also contains three distractor shapes (a disk without the cutout, a ring, and a square) plus additive Gaussian noise of $\sigma=6$.
+
+::: {layout-ncol=2 #fig-sm-input}
+![Template: D-shaped keyway flange](figures/shape_matching/template.png){#fig-sm-input-a}
+
+![Search image: four instances plus distractor shapes](figures/shape_matching/scene.png){#fig-sm-input-b}
+
+The experimental data of this chapter. (a) The $70\times 70$ template — D-shaped flat + keyway + offset through-hole, strongly non-rotationally-symmetric; (b) the $480\times 360$ search image: four instances (flat, rotated $25^\circ$, cluttered textured background, 33% occluded) plus distractor shapes and Gaussian noise of $\sigma=6$.
 :::
+
+## Similarity Based on Gradient Direction {#sec-sm-similarity}
+
+The model in shape matching is not a pixel patch but a **list of edge points**: at training time, edge extraction is run on the template (the hysteresis-threshold pipeline of @sec-edge_detection), yielding $n$ edge points $p_i$, each carrying the **gradient direction** $\theta_i$ at that location. At search time the list is transformed onto the image under a candidate pose; at each point's landing position the image's gradient direction is read out and differenced against the model direction (rotated along with the pose) to give $\Delta\theta_i$, and the score is the average direction agreement:
+
+$$
+s=\frac{1}{n}\sum_{i=1}^{n}\cos\Delta\theta_i .
+$$
+
+When the directions agree perfectly, $\cos\Delta\theta_i=1$ and $s=1$ (which the SDK reports on a 100-point scale). When directions are random, positive and negative contributions cancel and tend to zero. Hidden inside this one formula are shape matching's two great weapons.
+
+**Robustness to illumination**, because gradient direction does not change under gray-value gain and offset: replace the image with $a f + b$ ($a>0$) and the gradient vector becomes $a\nabla f$ — its length changes, but **its direction does not budge**. Better still, even when the gray-value mapping is nonlinear, as long as it is locally monotonic, the course of the iso-gray contours is unchanged and the direction is still conserved. NCC holds the line at linear; gradient direction holds it even for smooth nonlinearities.
+
+::: {.column-margin}
+When $a<0$ (light–dark inversion), the gradient direction flips by $180^\circ$ and $\cos\Delta\theta_i=-1$ — the score is penalized instead. Whether to score by $\cos$ (requiring consistent **polarity**) or by $\lvert\cos\rvert$ (ignoring polarity) is exactly what the SDK's `polarity` parameter controls; @sec-sm-nonlinear will use it.
+:::
+
+**Natural tolerance of occlusion**, because the score is an **average** of per-point contributions: model points that land on the occluder see a gradient direction unrelated to the model, so their contributions are random within $[-1,1]$ with near-zero mean — missing points merely **dilute** the score without disturbing the contributions of the remaining visible points in the slightest. If 70% of the part is visible, roughly 70% of the score remains. Contrast NCC: occluded pixels enter the sum of squares at full weight, carrying enormous gray-value residuals, and a small amount of occlusion is enough to drag the correlation beyond recognition. One is "majority rules," the other is "one vote vetoes" — and that is where the gap in robustness comes from.
+
+## Occlusion and Clutter Experiments {#sec-sm-occlusion}
+
+Train a model with `SciSvScaleShapeMatch` (angle range $\pm 180^\circ$, step $1^\circ$, scale fixed at 1.0) and search the full image with minScore = 35; all four instances are found:
+
+| Instance | Ground truth $(x, y, \theta)$ | SDK output | Position error | Angle residual | Score |
+|:---|:---|:---|:---:|:---:|:---:|
+| Flat | $(90, 90, 0^\circ)$ | $(91, 92),\ 4^\circ$ | $(1,2)$ px | $4^\circ$ | 87.7 |
+| Rotated $25^\circ$ | $(340, 100, 25^\circ)$ | $(341, 103),\ 24^\circ$ | $(1,3)$ px | $1^\circ$ | 96.0 |
+| Cluttered background | $(120, 265, 0^\circ)$ | $(121, 266),\ -1^\circ$ | $(1,1)$ px | $1^\circ$ | 67.3 |
+| Occluded 33% | $(350, 265, -90^\circ)$ | $(350, 266),\ -89^\circ$ | $(0,1)$ px | $1^\circ$ | 47.0 |
+
+: Measured shape-matching results (minScore=35, subpixel=0, partialThreshold=0.5) {#tbl-sm-results}
+
+::: {.column-margin}
+The flat instance's $(+1,+2)$ px and $4^\circ$ deviation is systematic (consistent across reruns), arising from the SDK's center/quantization conventions and the whole-grid output of subpixel=0 — it is not noise; the rotated instance's angle residual, by contrast, is only $1^\circ$. The accuracy of this configuration is on the order of 1–3 px and $\le 4^\circ$; for the reason, see the subpixel pitfall in @sec-sm-scivision.
+:::
+
+The result most worth scrutinizing is the **occluded instance's score of 47.0**. Its ratio to the flat instance's 87.7 is 0.54, the same order as the visible-area fraction of 0.67 — the "score ≈ visible fraction" of @sec-sm-similarity holds up broadly in the commercial implementation. That it falls a notch below 0.67 is because the bar happens to cover the through-hole — the hole's contour is part of the model's edge points, and once covered, that contribution is zeroed out too. From this follows the engineering reading of `minScore`: **it is the maximum occlusion fraction you are willing to tolerate**. Intact parts typically score 85–96; setting minScore to 40 tacitly permits about half the contour to be missing, while setting it to 70 demands an essentially complete part. In @fig-sm-matches the model-contour overlay at the occluded instance **runs straight across the occluding bar** — the algorithm "knows" where the covered portion is, and the pose still locks in to $(0,1)$ px.
+
+![Search results overlaid: all four instances hit; the white lines are the model contours redrawn at the solved poses — note how the contour at the lower-right occluded instance crosses the occluding bar and extends into the invisible region; none of the three distractor shapes (disk, ring, square) is falsely detected.](figures/shape_matching/matches.png){#fig-sm-matches}
+
+Give grayscale NCC the same scene as a control (for the occluded instance, a dedicated template was rendered at its $-90^\circ$ ground-truth pose, so that — in fairness — the degradation comes only from the interference itself), judged by each method's customary threshold:
+
+| Metric and threshold | Flat | Cluttered background | Occluded 33% |
+|:---|:---:|:---:|:---:|
+| NCC ($\rho \ge 0.80$) | Detected | **Missed** | **Missed** |
+| Shape score ($\ge 40$) | Detected | Detected | Detected |
+
+: Detection decisions of NCC versus shape matching on the same scene {#tbl-sm-detect}
+
+Why can't even NCC hold the cluttered background? The light–dark patches of the textured backing plate fall in the **background region** inside the match window, churning the window's mean and variance — NCC measures only 0.783 at the cluttered-background instance (below the 0.80 decision line); normalization turns into an amplifier instead. Shape matching looks only at the directions at the landing points of the model's edge points; however flamboyant the background patches, points not on the list are simply never consulted, and 67.3 clears the line comfortably.
+
+There is one more inconspicuous yet fatal parameter: `partialThreshold`. In our measurements, setting it to 0.9 makes the 33%-occluded instance **vanish from the results outright** — the coarse pyramid levels demand 90% of the model visible, and the occluded candidate cannot pass the coarse screen; relaxing it to 0.5 saves it. Occlusion resistance is not determined by minScore alone — the coarse-screening parameters must be opened up along with the occlusion budget.
+
+## Nonlinear Illumination {#sec-sm-nonlinear}
+
+Next, the other defeat of NCC. Render a single instance in isolation (@fig-sm-nonlinear): the part's interior gray value ramps linearly from 240 to 60 along the template's horizontal axis, with the local background at 150 — so the part's left edge is brighter than the background and its right edge darker, with the **light–dark polarity flipping along the contour**. This simulates the typical appearance of a curved workpiece under oblique lighting. NCC measures only **0.20** at the ground-truth position — a total collapse: a nonlinear (for this window, not even monotonic) gray-value mapping falls entirely outside its invariance.
+
+![The nonlinear-illumination instance: the part's interior ramps 240→60 with the background at 150, and the polarity flips along the contour. NCC measures 0.20 here; the shape model with polarity=2 still hits with a score of 94.7.](figures/shape_matching/nonlinear_instance.png){#fig-sm-nonlinear}
+
+On the shape-matching side one adjustment is needed: the default `polarity=0` requires each edge point's light–dark direction to agree with the template, but in this example the polarity of the right half of the contour has already inverted. After rebuilding the model with `polarity=2` (ignore local polarity, scoring each point by $\lvert\cos\Delta\theta_i\rvert$), the match hits with $(1,2)$ px error and a score of **94.7** — 94.7 against 0.20, the most lopsided pairing in all the controlled comparisons of this book. Of course, ignoring polarity has a price: light–dark-inverted structures can score just as well, so the model's discriminative power drops and the false-detection risk rises. In engineering practice, default to consistent polarity, and open it up only when the illumination genuinely flips polarity (specular reflection on curved surfaces, backlight switching).
+
+## Scale Matching {#sec-sm-scale}
+
+Localization has a fourth degree of freedom. Once the camera-to-workpiece distance changes — a model changeover, a different pallet height, a refocused lens — the part's **scale** in the image changes, and a fixed-size template immediately fails to line up with the contour. The remedy is exactly as for angle: make scale an explicit search dimension too. At training time, poses are pre-generated on the angle × scale grid according to `startScale`/`scaleExtent`/`scaleStep`, and at search time every grid cell is scored. The cost is likewise multiplicative: double the number of scale steps and the training and matching cost doubles with it.
+
+The experiment renders an instance magnified $1.3\times$ and rotated $10^\circ$, trained and searched with a scale range of $[0.8, 1.5]$ (step 0.05): the scale found is **1.300 — a deviation of 0.000 from the ground truth**, with position error $(0,1)$ px, angle residual $3^\circ$, and a score of 98.7 (@fig-sm-scale). That a continuous ground-truth scale landing on a 0.05 sampling grid can still be reported exactly to three decimal places is thanks to the SDK's interpolated refinement around the best grid point.
+
+![Scale matching: an instance at $\times 1.3$ and $10^\circ$, searched over $[0.8,1.5]$, solved at scale 1.300 (error 0.000) with a score of 98.7; the white lines are the model contour redrawn at the solved scale.](figures/shape_matching/scale_match.png){#fig-sm-scale}
+
+::: {.column-margin}
+Scale matching fills in the fourth degree of freedom of the **pose**; it does not replace **calibration** (@sec-camera_calibration): when the working distance changes, the pixel-to-millimeter conversion changes too, and accurate dimensional measurement still requires recalibration. What scale matching solves is only "can we still find it after the working distance drifts."
+:::
+
+## Template Design {#sec-sm-template-design}
+
+The D-shaped flat on this chapter's template is not decoration but a memorial to a failure. The first version of the template was a **circular** flange with a through-hole: a circle's contour rotated by any angle is still the same circle, so the vast majority of edge points in the model are "direction-consistent" with every angle, and the angle can be adjudicated only by the small ring of points around the hole — one gentle push from the noise and it loses. The measured result was the classic **rotational-symmetry trap**: a score as high as 85, yet a reported angle of $-98^\circ$ — pure chance. After switching to the D-shaped flat, the flat and the keyway contributed a large number of edge points with unique directions, and the angle was locked firmly within a $4^\circ$ residual. The lesson in one sentence: **the score only guarantees "the contour lined up," never "the pose is the unique solution"** — the angle output of a rotationally symmetric template is simply not to be trusted, and checking whether a template is (approximately) rotationally symmetric should be a fixed step before modeling.
+
+The scene-design iterations ran into a second lesson: in an early version of the scene, the distractor square — whose side length was close to the chord length of the D-shaped flat — earned **52.7 points** on the strength of one straight edge lining up with the model's flat segment, already across the minScore = 40 threshold line; the final scene shrank the square to eliminate this interference. Every feature segment in a template can be claimed by a "look-alike fragment" in the scene as an impostor; the more generic the feature (straight segments, standard circular arcs), the easier the impostor's job. The template should be a **one-of-a-kind** combination of structures, and the threshold must sit above the highest score any distractor in the scene could earn. The third lesson came from placing the occluded instance: when it was initially placed at $0^\circ$, the SDK preferred an **impostor pose** — rotating the model until the D-shaped flat aligned with the straight edge of the occluding bar, earning points from the bar itself. The final scene places that instance at $-90^\circ$ so that the flat and the keyway face the visible region and the direction features are not swallowed by the bar. If a synthetic experiment can fall into this, then on a real line "the occluder's straight edge looks like the part's straight edge" is all the more the norm.
+
+## SciVision Implementation {#sec-sm-scivision}
+
+First, a naming trap: the SDK's `SciSvOCV` is **not** contour matching — OCV is optical character verification, for character-defect verification. Contour matching and scaled contour matching are handled uniformly by `SCIMV::SciSvScaleShapeMatch`: `scaleExtent=0` gives pure contour matching, a nonzero range gives scale matching — one class covering both uses. Training and search:
+
+```cpp
+SCIMV::SciSvScaleShapeMatch sm;
+SciROI mask;                          // must be UNDEF: a GenRect1 rectangle raises 120001037
+SciMatchModel model;
+sm.CreateScaleImageModel(tmplImg, mask, /*pyramidLevel*/ -1,
+    /*startAngle*/ -180, /*angleExtent*/ 360, /*angleStep*/ 1,
+    /*startScale*/ 1.0f, /*scaleExtent*/ 0.0f, /*scaleStep*/ 0.05f,
+    /*lowerContrast*/ -1, /*upperContrast*/ -1,        // edge hysteresis thresholds, -1 = auto
+    /*filterCoefficient*/ 3.0f, /*filterLength*/ -1,   // training-side smoothing
+    /*minContrast*/ -1, /*optimization*/ -1,
+    /*polarity*/ 0, /*preGeneration*/ 1, &model);      // preGeneration must be 1
+
+SciPointArray centers; SciVarArray angles, scales, scores;
+sm.FindScaleImageModel(sceneImg, searchROI, model,
+    -180, 360, 1.0f, 0.0f,
+    /*minScore*/ 35, /*matchCount*/ 4, /*overlapRatio*/ 50,
+    /*subpixel*/ 0, /*endLevel*/ 0, /*clutter*/ 0.0f,
+    /*coarseScore*/ 30, /*partialThreshold*/ 0.5f, /*spreadWinSize*/ 2,
+    &centers, &angles, &scales, &scores);
+```
+
+On the training side, the two triplets of angle and scale parameters mean the same as in gray-value matching; `lowerContrast`/`upperContrast` are the hysteresis double thresholds of the template's edge extraction, deciding which points enter the model list; `polarity` is the polarity switch of @sec-sm-nonlinear. On the search side, `minScore`/`matchCount`/`overlapRatio` agree with gray-value matching; `GetScaleTemplateContours` retrieves the model's edge contours — this chapter's overlay figures are drawn exactly that way, redrawing them at the solved poses. The SDK returns angles in the mathematically positive direction, negated when rendering in image coordinates, as in the previous chapter.
+
+Four pitfalls hit in our measurements, recorded faithfully. **First, mask must be passed as a default-constructed UNDEF ROI**: passing a `GenRect1` full-template rectangle raises error 120001037 outright — the same family temperament as feature matching and color matching, but opposite to gray-value matching. **Second, `preGeneration` must be 1** (full model pre-generation), or subsequent matching is unusable. **Third, `subpixel` can only be 0**: setting it to 1 (interpolated refinement) crashes outright with 0xC0000005; setting it to 2 (least-squares refinement) "drifts at high score" — results above 97 points carrying a $47^\circ$ angle error, which the score cannot expose, making it all the more deceptive. The price of subpixel=0 is that accuracy stops at the whole-grid order of 1–3 px and $\le 4^\circ$ (@tbl-sm-results), below the subpixel level of gray-value matching — this is the true exchange rate of robustness for accuracy under the current version. When higher accuracy is needed, use shape matching for coarse localization and then the subpixel edges of @sec-edge_detection for fine measurement. **Fourth, `partialThreshold` decides the life or death of occluded candidates**: 0.9 loses the 33%-occluded target, 0.5 keeps it; note also that `coarseScore` must be $\le$ `minScore`, or the coarse levels screen out qualified candidates before they are ever scored. The complete project is at `code/shape_matching/`.
+
+::: {.industry-case}
+[Industry Case: Switching Locators for Oily Workpieces]{.case-title}
+
+A machining shop needed pick-up localization on workpieces smeared with cutting-fluid oil and started with gray-value matching: the oil film made surface gray values undulate with the lighting angle, scores swung by as much as 30 points within a single day, and the threshold could not be tuned. Switching to shape matching stabilized things immediately — what the oil changes is the gray-value distribution, while the workpiece's **contour** does not budge, and gradient-direction similarity is naturally immune. But the first version simply boxed the entire workpiece, sweeping all of the internal machining texture into the edge-point list: modeling and matching were both slow, and scores jittered whenever the oil locally wiped out some texture. The second version kept only the outer contour and two key locating holes, and both speed and stability passed. Two lessons: shape matching's robustness comes from "comparing only the reliable edges," and stuffing unreliable detail into the model is self-sabotage; template design matters as much as algorithm selection.
+:::
+
+## Summary {#sec-sm-summary}
+
+- Shape matching abstracts the template into a list of **edge points + gradient directions**; the score $s=\frac1n\sum\cos\Delta\theta_i$ is the average direction agreement: gradient direction is unchanged by gain/offset and even by locally monotonic nonlinear mappings, and missing points only dilute the score without disturbing the rest — illumination robustness and occlusion tolerance spring from the same source.
+- **Under occlusion, score ≈ visible fraction**: the 33%-occluded instance scores 47.0 (intact: 87.7) with the pose still accurate to $(0,1)$ px; the engineering meaning of `minScore` is exactly the maximum tolerable occlusion fraction, and coarse-screening parameters such as `partialThreshold` must be opened up along with the occlusion budget (0.9 loses the target, 0.5 keeps it).
+- In the cluttered-background and occlusion scenes where NCC misses both, shape matching hits everything; under **nonlinear illumination** (polarity flipping along the contour) it is 94.7 against NCC's 0.20 — the price being that polarity=2 abandons the polarity constraint and discriminative power drops.
+- **Scale**, the fourth search dimension, is opened by `scaleExtent`; the measured $\times 1.3$ instance solves at scale 1.300 with error 0.000. Scale matching completes the pose; it does not replace calibration.
+- **The template must break rotational symmetry** (the circular template scored 85 yet reported $-98^\circ$; adding the D flat locked it within $\le 4^\circ$), and features must be one of a kind (in an early version, the distractor square once claimed 52.7 points as an impostor on the strength of one equal-length straight edge — corrected in the final scene). On the SDK side, remember four things: pass mask as UNDEF, preGeneration=1, subpixel only 0, coarseScore $\le$ minScore.
+
+Shape matching solves the hardest form of "where is the part"; when the target is not a rigid contour but a color blob or texture features, feature matching and color matching remain as options (@sec-feature_color_matching). The principles and engineering details of shape matching are treated most systematically in the book by Steger et al. [@Steger2018].
