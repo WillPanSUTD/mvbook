@@ -1,5 +1,135 @@
 # 1D and 2D Barcode Recognition {#sec-barcodes}
 
-::: {.callout-note}
-This chapter has not been written yet. See the design document for planned content.
+Up to this point, every algorithm in this book has answered questions like "where is the target," "what are its dimensions," "is there a defect." The recognition part of the book, which begins with this chapter, answers a different question: **what is written in the image** — turning pixels back into data. The most mature, largest-scale "image to data" application on the factory floor is the barcode: every workpiece, every circuit board, every box of material carries a printed or marked code, every station on the line reads it once, and the entire supply chain's traceability system is built on those reads. Reading codes sounds easy — everyone scans codes with a phone — but codes on a production line are battered in turn by ink spread, lens defocus, low resolution, and smudging, and a single **misread** causes a part-mixing incident far more expensive than a failure to read. This chapter uses one real camera packaging-label image (@fig-bc-real) to thread together four sets of experiments — 1D decoding, robustness boundaries under degradation, 2D error-correction comparison, and print-quality grading — and closes with a "hand-written encoder + SDK decoder" round-trip experiment.
+
+![The SDK's bundled test image `BarCode.bmp` (2588×1940): the packaging label of a Flea2 industrial camera, containing two CODE39 1D barcodes — the serial number 12512237 on top and the part number FL2G-50S5C-C below.](figures/barcodes/real_barcode.png){#fig-bc-real}
+
+## 1D Barcode Principles {#sec-bc-1d}
+
+The encoding idea behind a 1D barcode is remarkably plain: carry the data in a **sequence of bar and space widths**. The narrowest bar/space width is called the **module**; every other element's width is an integer multiple of it. A character consists of a fixed number of bars and spaces, and the wide/narrow combination is that character's code. The information unfolds along one direction only — every row in the vertical direction carries the same content. This is both the reason a single scan line suffices for decoding and the root of its robustness weakness; @sec-bc-robustness will make that point painfully concrete.
+
+The common **symbologies** divide the work among themselves: **CODE39** encodes one character with 9 elements (5 bars and 4 spaces, 3 of them wide), supports digits and uppercase letters, has a simple structure and variable length, and is extremely common on industrial labels — but beware that its check character is **optional**; the standard does not mandate it. **CODE128** is denser, supports the full ASCII set, and **mandates** a check character. **EAN-13** is the retail product code: a fixed 13 digits, with the last digit as a check digit.
+
+::: {.column-margin}
+Each CODE39 character is "self-checking" on its own — a single wide/narrow element misjudgment almost never lands on a valid codeword; but the string as a whole has no mandatory check character, so character-level truncation or substitution goes undetected. This hazard will surface in the misread case of @sec-bc-robustness.
 :::
+
+Scan-line decoding proceeds in four steps. First, **locate the code** in the image — a barcode region has strong single-direction texture with highly consistent gradient orientations, which allows fast localization of candidate regions and estimation of their orientation. Then lay one or more **scan lines** along the barcode direction and extract a gray-level profile. Run edge detection on the profile to convert the alternating bars and spaces into a **width sequence**. Finally, look the width sequence up in the symbology's codeword table to recover the characters, and verify the start/stop characters (`*` for CODE39) and the check character (if present).
+
+Running the SDK's `FindBarcode` on @fig-bc-real (full project in `code/barcodes/`), both codes decode as CODE39 on the first attempt: serial number **12512237** and part number **FL2G-50S5C-C**, orientation about 359° (the label is nearly horizontal with a slight tilt), module width about **4.9 px/module**. Turning on `checkQuality` at the same time yields ISO/IEC 15416 print-quality grades: both codes receive an overall grade of **2.0** — the serial number is limited by **modulation**, while the part number is limited by both **modulation** and **decodability**. The former reflects local contrast at the narrow elements; the latter reflects how much margin the measured widths have from the codeword decision boundaries. Both point to the same physical fact: this label's printed edges are not sharp enough, and its bar-width control is mediocre.
+
+::: {.column-margin}
+ISO/IEC 15416 grades 1D print quality from 4 (A) down to 0 (F): decode, contrast, modulation, defects, decodability, and other parameters are measured separately on multiple scan lines, each line is graded by its **worst** parameter, and the line grades are averaged. An overall grade ≥1.5 can usually be read reliably, but with little margin left.
+:::
+
+The value of the grading system is this: it does not answer "did it read this time," but "how far is this code from becoming unreadable." A grade-1.0 code that reads today will stop reading after a lens change or a bit of dirt; requiring a label grade of ≥2.5 or 3.0 at line acceptance is a far more reliable standard than "it scanned successfully during the site trial."
+
+## Robustness Boundaries {#sec-bc-robustness}
+
+A successful decode is only the starting point; what engineering really cares about is **where the boundary lies**. We subject @fig-bc-real to four kinds of progressive degradation — Gaussian blur, additive noise, downsampling, and occlusion — recording both codes' decoding results at each level (@fig-bc-degraded shows four representative levels).
+
+::: {layout-ncol=2 #fig-bc-degraded}
+![Gaussian blur $\sigma=2$: both codes fail, and the serial number is **misread as "1251223"**](figures/barcodes/degraded_blur2.png){#fig-bc-degraded-a}
+
+![Noise $\sigma=30$: both codes fail (still fine at $\sigma=10$)](figures/barcodes/degraded_noise30.png){#fig-bc-degraded-b}
+
+![Scaling ×0.35 (about 1.7 px/module): both codes still decode correctly](figures/barcodes/degraded_scale035.png){#fig-bc-degraded-c}
+
+![A white stripe occluding 10% of the code width (running the full height): failure — in fact **2%** already fails](figures/barcodes/barcode_occluded10.png){#fig-bc-degraded-d}
+
+Four representative levels of the 1D robustness experiment. Complete boundaries: blur is fine at $\sigma=1$ and fails from $\sigma=2$; noise is fine at $\sigma=10$ and fails at $\sigma=30$; scaling down to ×0.35 (1.7 px/module) still works, while at ×0.25 the part number fails; a full-height white stripe of just 2% causes failure.
+:::
+
+Each of the four boundaries carries its own meaning. **Blur**: both codes are fine at $\sigma=1$ and fail from $\sigma=2$ — blur flattens the contrast of narrow bars and spaces, exactly matching the 15416 grade's prophecy that modulation deteriorates first. **Noise**: $\sigma=10$ is harmless and $\sigma=30$ fails, with considerable margin in between — multiple scan lines provide a natural averaging effect against random noise. **Resolution**: scaled to ×0.5 and even ×0.35 (about 1.7 px/module), everything still decodes correctly; at ×0.25 (about 1.2 px/module) the longer part number fails while the shorter serial number remains readable — 1D decoding only needs to resolve bar/space widths along a scan line, so its resolution requirement is far more lenient than intuition suggests, and about 1.5 px/module is the practical floor in this example (for lens and resolution selection see @sec-cameras_and_lenses).
+
+The line most worth reading character by character is the output at blur $\sigma=2$: the serial number did not simply "fail to read" — it **read out as "1251223"**: the true value 12512237 was truncated by its last digit, yet the decoder still reported success. For a traceability system this is a far more dangerous outcome than failure: a no-read triggers a manual rescan, but **a misread that goes unnoticed** lets one workpiece travel the entire line wearing someone else's identity. The root cause is the foreshadowing planted earlier — CODE39 has no mandatory check character; once blur collapses the bars and spaces of the last character, the remaining sequence happens to still be a valid CODE39 string, and the symbology layer has no way to notice. There are two engineering countermeasures: either choose a symbology with a mandatory check character (CODE128), or add the optional modulo-43 check character when printing CODE39 and turn on `codeCheck` verification at the decoder; beyond that, validating the content format (digit count, prefix) at the application layer is always worthwhile.
+
+The occlusion result is the most brutal: a white stripe running the full height of the barcode, even one occupying only **2%** of the code width (about 3–4 modules wide, enough to destroy the only copy of one character), makes decoding fail immediately. The reason is structural: a 1D barcode's redundancy exists only in the **vertical** direction — the same content is repeated over the entire bar height, and any single horizontal scan line can decode it, so smudges from above or below are not fatal; but horizontally each character is encoded exactly once, with no error correction at all, and a full-height vertical occlusion that wipes out one character wipes out its only copy. To survive horizontal damage, the redundancy must be encoded into the data itself — which is precisely the design starting point of 2D codes.
+
+## 2D Codes and Error Correction {#sec-bc-2d}
+
+**DataMatrix** (ECC200) is the most common 2D code on industrial parts. @fig-bc-dm-a is a 16×16 symbol: the entire left column and bottom row form the solid **L-shaped finder pattern**, providing the position and orientation reference; the top row and right column form the alternating black-and-white **clock track**, calibrating the row/column coordinates of the module grid; the remaining 14×14 **data region** places the codewords in the zigzag order prescribed by ISO/IEC 16022, with each codeword's 8 bits arranged as a "Utah-shaped" module group.
+
+::: {layout-ncol=2 #fig-bc-dm}
+![A 16×16 symbol generated by the hand-written ECC200 encoder, content "MVBOOK CH27"](figures/barcodes/dm_clean.png){#fig-bc-dm-a}
+
+![A white patch occluding 15% of the symbol area: beyond the error-correction budget, decoding fails (still correct at 10%)](figures/barcodes/dm_occluded15.png){#fig-bc-dm-b}
+
+DataMatrix symbol structure and the occlusion experiment. (a) Left/bottom: L-shaped finder pattern; top/right: alternating clock track; interior: data region. (b) The off-center white patch avoids the finder pattern and damages only the data region; 10% of the area can be absorbed by Reed-Solomon error correction, 15% fails.
+:::
+
+The robustness core of 2D codes is **Reed-Solomon error correction**. Intuitively it can be understood like this: treat the 12 data codewords as the coefficients of a polynomial and compute 12 additional **check codewords** over GF(256) to append after them — the 24 codewords are thereby bound by strong algebraic constraints, and when a few codewords are destroyed, the decoder can work backwards from the constraints to determine "which ones are wrong, and what their original values were." The 12 check codewords can correct about **6 erroneous codewords** at unknown positions — in this example only half of the 24 codewords are data: **half the symbol area is spent on redundancy**.
+
+::: {.column-margin}
+The Reed-Solomon error-correction budget: $n_{\text{ecc}}$ check codewords can correct $t$ erroneous codewords at unknown positions, subject to $2t \le n_{\text{ecc}}$. Here $n_{\text{ecc}}=12$, so $t \le 6$: with 6 of the 24 codewords destroyed (25%), full recovery is still possible.
+:::
+
+The occlusion experiment puts this "area for robustness" trade on the table: covering the symbol area with a white patch (placed off-center, avoiding the finder pattern), **decoding is still correct at 10% and fails at 15%** (@fig-bc-dm-b). Compared with the 1D code, which dies at 2% full-height occlusion, the gap approaches an order of magnitude; moreover, DataMatrix decodes correctly under blur $\sigma=1,2,3$ and noise $\sigma=30$ — levels at which the 1D codes had long since been wiped out (to be fair, the DM here is 10 px/module, enjoying a resolution advantage over the real label's 4.9 px/module 1D codes, but the occlusion comparison is unaffected by this). It must be stressed that error correction is not free: for the same amount of data, a symbol with 50% redundancy needs twice the area; what the 2D code buys with area is the **ability to survive horizontal damage** — something a 1D code cannot buy at any area.
+
+A word on the **QR code**: it belongs to the same "matrix code + Reed-Solomon" family as DataMatrix, the main difference being the localization scheme — QR uses three nested-square finder patterns at the corners, while DataMatrix uses the solid L-shaped edges; the former favors fast localization of large symbols at a distance, the latter is more compact for small-size direct part marking (DPM). The SDK provides a `ReadQR` interface, but this chapter's test image contains no QR symbol, so no QR experiments were run; the principled conclusions carry over by analogy.
+
+## Round-Trip Verification Methodology {#sec-bc-roundtrip}
+
+Where did the previous section's DataMatrix image come from? There is a methodological question here worth unfolding: the SciVision SDK **has only decoding APIs and no generation API whatsoever**, and the testImage directory contains no 2D code images. To run the 2D experiments, we **hand-wrote an ECC200 encoder** (about 150 lines) in the example project: implement Reed-Solomon encoding over GF(256) (primitive polynomial 301; generator polynomial roots $\alpha^1\!\dots\!\alpha^{12}$), encode the text in ASCII mode (digit pairs compressed into one codeword, 253-state algorithm padding), then place the 12+12 codewords into the 16×16 symbol using the standard placement algorithm of ISO/IEC 16022 Annex F, and render the image with the finder pattern and clock track added.
+
+The way to verify it is the **round trip**: hand the encoder's image to the SDK's `ReadDM` for decoding and compare the returned string character by character against the original "MVBOOK CH27". Experimental result: decoding succeeds and the content matches; the symbol is 16×16 at about 10.3 px/module, with an ISO/IEC 15415 overall grade of **4.0** — a perfect score, exactly what an ideally rendered symbol should get. This round trip tests both ends at once: if the encoder places even one bit in the wrong position, decoding fails or the error-correction margin drops; and the SDK decoder reading back a perfect grade also proves that its grid localization and quality measurement work correctly. This is a reprise of the "gold-standard experiment" idea from @sec-camera_calibration — **test the entire chain with an input of known ground truth** — and here the ground truth was encoded by our own hands, every bit traceable. It also demonstrates another use of the 15415/15416 grades: with a perfect-grade symbol as the baseline, a field symbol's grade shortfall can be attributed parameter by parameter to the printing and imaging stages (for contrast problems caused by illumination, see @sec-illumination).
+
+## SciVision Implementation {#sec-bc-scivision}
+
+1D decoding is done by `SCIMV::SciSvBarCode::FindBarcode`:
+
+```cpp
+SCIMV::SciSvBarCode bc;
+Sci1DCodeArray codes; SciROIArray rects, bad;   // pass concrete objects for all three outputs
+long rc = bc.FindBarcode(img, roi, SCI_CODETYPE_CODE39,
+                         1,      // polarity: dark bars on light background
+                         0,      // sampleRate: automatic sampling density
+                         2,      // contrastLevel: medium contrast
+                         2,      // codeNumber: expected number of codes
+                         10000,  // timeOut: timeout (ms)
+                         0,      // codeCheck: check-character verification switch
+                         0,      // decodeDirection: decode in both directions
+                         false,  // sendStartEnd: do not output start/stop characters
+                         true,   // checkQuality: output ISO 15416 grades
+                         &codes, &rects, &bad);
+// Sci1DCode: codeType / codeString / orientation
+//            / pixelPerModule / qualityLevel_15416
+```
+
+Three parameters deserve special mention. With `codeCheck` on, the check character is verified per the symbology's rules — for CODE39 this requires the printing side to include the optional modulo-43 check character, but it is the symbology-level defense against the misread incident of @sec-bc-robustness. With `checkQuality` on, the per-parameter 15416 grades are output for each code — keep it on during line debugging and acceptance, and turn it off in stable production to save time. `timeOut` is the decoding timeout — stations with tight cycle times must set it, or a single poor-quality image can drag down the whole cycle.
+
+DataMatrix decoding uses `SCIMV::SciSvMatrixCode::ReadDM`:
+
+```cpp
+SCIMV::SciSvMatrixCode mc;
+SciDMCodeArray ret; SciVarArray strs; SciROIArray cand;
+long rc = mc.ReadDM(img, roi, 1 /*polarity: dark code on light background*/, -1 /*dmStyle: automatic*/,
+                    6, 20,  // minSize/maxSize: search range for symbol rows/columns
+                    30,     // minContrast: minimum contrast
+                    0,      // mirror: detect mirroring automatically
+                    1, 10000, 0,            // codeNum / timeOut / model
+                    true,   // checkQuality: output ISO 15415 grades
+                    false, false, false, false, false, false,
+                    1, 1,   // decode and output strings both as UTF-8
+                    &ret, &strs, &cand);
+// SciDMCode: codeString / symbolRows / symbolCols
+//            / moduleSize / orientation / qualityLevel_15415
+```
+
+Two engineering pitfalls. First, **the symbology must be specified**: `FindBarcode`'s `barcodeType` has no "automatic" setting, and asking for a symbology that is not in the image returns 122702001; when the symbology is unknown, the only option is to loop over a candidate list as the example project does — but a production project should pin the symbology down at the design stage, as part of the specification agreed with the label supplier. Second, header files such as `SciSvBarCode.h` unconditionally define their export macro as dllexport; placing their `#include` **after** the other dllimport-style headers makes linking work normally.
+
+::: {.industry-case}
+[Industry Case: Read Rate from 98% to 99.9%]{.case-title}
+
+The DataMatrix read rate on an assembly line was stuck at 98% — which sounds high, but it means 20 manual rescans per thousand parts, unacceptable for both cycle time and labor cost. The project team first tweaked the decoding parameters repeatedly with little effect, then measured the labels with a verifier: modulation was only grade C — the label stock absorbed ink, causing ink spread and collapsing the contrast of the narrow elements; auditing the optical chain at the same time revealed a module width of only about 1.8 px/module, right at the decoding floor. Two corrective actions: switch to high-contrast laminated label stock, bringing the grade back to A/B; and increase the lens magnification to reach 3 px/module. The read rate rose to 99.9%, and the decoding parameters ended up at their defaults. The lesson: **for read-rate problems, check the print-quality grade and the pixels per module first, then go tune algorithm parameters** — when the grade is failing, tuning parameters is just gambling at the boundary.
+:::
+
+## Summary {#sec-bc-summary}
+
+- 1D barcodes encode in bar/space widths and decode along scan lines; they have a full bar height of redundancy vertically but no error correction at all horizontally: in this chapter's experiments, a full-height occlusion of **2%** caused failure, while the resolution floor went as low as about 1.5 px/module.
+- **A misread is more dangerous than a no-read**: at blur $\sigma=2$, CODE39 truncated 12512237 into the misread 1251223 without knowing it — choose a symbology with a mandatory check character (such as CODE128), turn on `codeCheck`, and validate the format at the application layer: at least one of these three defenses must be in place.
+- 2D codes use Reed-Solomon error correction to **trade area for robustness**: the 16×16 DataMatrix's 12 check codewords can correct about 6 erroneous codewords, and decoding remains correct with 10% of the area occluded — an order-of-magnitude gap from 1D codes.
+- When the SDK only decodes and never encodes, the **hand-written encoder + SDK decoder round trip** both fills the experimental gap and constitutes a gold-standard verification of both ends (here the round trip scored a perfect ISO 15415 grade of 4.0).
+- The ISO/IEC 15416/15415 print-quality grades answer "how far from unreadable": accept on grades rather than on trial reads, and for read-rate problems check the grade and the pixels per module first.
+
+For a more systematic treatment of barcode recognition and decoding algorithms in industrial vision, see the book by Steger et al. [@Steger2018].
