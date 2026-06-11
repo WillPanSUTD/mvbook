@@ -1,5 +1,120 @@
 # 3D Measurement {#sec-3d_measurement}
 
-::: {.callout-note}
-This chapter has not been written yet. See the design document for planned content.
+After a point cloud has been registered and aligned (@sec-icp_registration) and filtered clean (@sec-point_cloud_basics), what the production line actually wants is not a pretty cloud of points but **numbers** — is this workpiece's step height 20 mm, is the boss diameter large enough, is the mating face flat, by how many degrees is the reference face tilted. Computing these numbers and deciding pass or fail on their basis is exactly what 3D measurement does. This chapter is the three-dimensional counterpart of the two-dimensional measurement methodology of @sec-geometric_measurement: the measurement chain is still **point cloud → fitted primitive → geometric quantity → judgment**, and the role of each stage, how error propagates, and why band-width tolerances and dimensional tolerances differ statistically all map one-to-one onto the 2D case — only the primitives are promoted from lines and circles to planes and cylinders, and the evaluation switches from pixels to millimeters.
+
+The experimental object (@fig-3d-part) is an analytically synthesized precision-machined block (120×80 mm in top view): a **top face** at nominal $Z=50.000$ mm, a **step face** sunk to $Z=30.000$ mm (nominally parallel to the top face, with a true step of 20.000 mm), a **cylindrical boss** with a vertical axis and a true radius of 15.000 mm, and a **tilted datum face** inclined 15.000° relative to the top face. Each face is sampled on a 0.5 mm grid, with $\sigma=0.05$ mm Gaussian noise added point by point (fixed seed). Because the nominal geometry is fully known analytically, the error of every stage of the measurement chain can be reconciled item by item.
+
+![Synthetic precision-machined block (top view, height jet-encoded): green top face $z=50$, dark-red cylindrical boss on the left $z=70$, deep-blue step face on the right $z=30$, and the gradient-blue tilted datum face at the far right ($z$ rising with $x$). The color bar runs from blue (30 mm) to red (70 mm).](figures/3d_measurement/part_3d.png){#fig-3d-part}
+
+## Fitted Primitives: Planes and Cylinders {#sec-3d-primitives}
+
+The primitives of 2D measurement are lines and circles (@sec-geometric_primitives); 3D simply adds one dimension to each. Before fitting, the whole point cloud must first be **segmented** onto its individual feature faces (@fig-3d-segment) — the top face, the step face, the tilted face, and the boss side wall each get their own point set, fitted separately. Here the geometry is known and the regions are delimited by analytic masks; a real production line accomplishes the same step via region growing, normal clustering, or nearest-face assignment to a registered CAD model.
+
+![Point cloud segmented and colored by feature face (top view): the left block is the blue top face, with the red region being the cylindrical boss footprint; the right block is the green step face and the orange tilted datum face. Each color patch corresponds to one independently fitted primitive.](figures/3d_measurement/planes_fit.png){#fig-3d-segment}
+
+**Least-squares plane fit** fits a face's point cloud to $z=ax+by+c$, with the three coefficients solved in one shot from a set of $3\times3$ normal equations:
+
+$$
+\begin{bmatrix}\sum x^2 & \sum xy & \sum x\\ \sum xy & \sum y^2 & \sum y\\ \sum x & \sum y & N\end{bmatrix}
+\begin{bmatrix}a\\b\\c\end{bmatrix}=
+\begin{bmatrix}\sum xz\\ \sum yz\\ \sum z\end{bmatrix}.
+$$
+
+This is precisely the three-dimensional landing of the "least-squares solution of an overdetermined system" from @sec-math_preliminaries, with the unknowns going from two (a 2D line) to three. Once the coefficients are solved, the plane's unit normal is $\mathbf n=(-a,-b,1)/\sqrt{a^2+b^2+1}$ and the intercept is fixed by the centroid. **Cylinder fit** instead seeks an axis plus a radius: here the boss axis is vertical, so the side-wall points projected onto the $xy$ plane degenerate to a circle, and a Kasa circle fit solves the axis center $(c_x,c_y)$ and radius $r$ in one step; a general cylinder with a tilted axis must jointly solve for the axial direction and the radius — the multi-parameter version of the same idea, with the unknowns growing to five (a point on the axis, two parameters + axial direction, two parameters + radius), but the logic of building the normal equations is unchanged.
+
+::: {.column-margin}
+The robustness of plane and cylinder fitting shares the same origin as in 2D: a few outliers (flying points, burrs) pull the least-squares datum off, and industrial implementations commonly layer on an iterative reweighting (IRLS) or a RANSAC pre-screen. This chapter's point cloud has already been cleaned upstream (@sec-point_cloud_basics), so pure least squares suffices for the main chain.
 :::
+
+The boss fit directly cashes in the power of multi-point averaging: 72×about 38 side-wall points fit a radius of **14.9992 mm**, differing from the true value of 15.000 mm by only −0.0008 mm — already squeezed below the noise floor ($\sigma=0.05$ mm). The reason is of one piece with the 2D case: with single-point height noise $\sigma$, fitting one primitive from $N$ points shrinks the parameter error as $1/\sqrt N$ (@sec-caliper_measurement); thousands of side-wall points squeeze the 0.05 mm single-point noise down to a sub-micron radius error. This is the bedrock of 3D measurement accuracy — **not relying on any single point being accurate, but on averaging many points**. For this very reason, 3D measurement on area-type primitives is often more stable than single-point contact measurement (such as CMM probing): the latter samples sparsely and easily misses local features, whereas the former samples densely and is statistically better behaved — but at the cost of introducing the scanner's noise floor, and the two have their own trade-offs (the industry case below is exactly this tension on the shop floor).
+
+## Distances, Steps, and Angles {#sec-3d-basic}
+
+Once the primitives are in hand, the geometric quantities are closed-form formulas that themselves introduce no new error (the same as in @sec-geometric_measurement).
+
+**Step (plane-to-plane distance).** The height difference of the step face relative to the top face equals the signed perpendicular distance from the step face's centroid along the top-face normal to the top face. Measured at **19.9960 mm** against a true value of 20.000 mm, a deviation of only −0.0040 mm. Each face is fitted from thousands of points, and the step fully inherits their accuracy. It is worth stressing "along the normal" rather than "along the $z$ axis": if the two faces are themselves slightly tilted, the vertical height difference and the perpendicular step differ by a factor of $\cos\theta$, and engineering practice always takes the step as the perpendicular distance along the datum-face normal so as not to introduce a systematic bias.
+
+**Face-to-face angle.** The angle between two planes is given by the dot product of their normals, $\theta=\arccos\lvert\mathbf n_1\!\cdot\!\mathbf n_2\rvert$ — the 3D counterpart of the line-line angle of @sec-geometric_measurement (a normal is to a plane as a direction vector is to a line). The measured angle between the top face and the tilted datum face is **15.0103°** against a true value of 15.000°, a deviation of +0.0103° (@fig-3d-angle). Angle quantities are a touch "softer" than distance quantities: they are amplified from tiny perturbations of the normals, and the 0.01° deviation corresponds to a jitter of a few hundredths of a degree in the normal direction — already a reasonable level at this sampling density.
+
+![The $x$–$z$ cross-section at $y=60$ mm: the upper blue line is the extension of the top face ($z=50$), the lower-right solid black line is the step face ($z=30$), the black dotted line is the tilted datum face ($z$ rising with $x$), and the 15° face-to-face angle opens up between the latter two.](figures/3d_measurement/angle_profile.png){#fig-3d-angle}
+
+Pulling the whole bundle together for reconciliation (@tbl-3d-results): the step, the radius, and the cylindricity all land at noise-floor accuracy, exactly what $\sigma/\sqrt N$ delivers — the $\sqrt N$ advantage of multi-point fitting is even more pronounced in 3D than in 2D, because a single face routinely carries thousands of points, far more than the dozens of edge points of a single edge. Here two classes of quantity must be distinguished: averaging-class quantities like the step and the radius become monotonically more accurate as the point count grows, with the deviation settling at the $\sigma/\sqrt N$ floor; whereas the band-width-class quantities of the next section — flatness, cylindricity — do exactly the opposite, with the expected range growing as more points are added, so the number is pushed up by the sampling density. The same point cloud, the same noise, yet the two classes of quantity respond to "point count" in completely opposite directions — this is the most easily misread point in a 3D measurement report, and is why band-width quantities must always be reported together with the sampling conditions.
+
+| Geometric quantity | Measured | True (GT) | Deviation |
+|:--|--:|--:|--:|
+| Step / plane-to-plane distance (mm) | 19.9960 | 20.000 | −0.0040 |
+| Boss radius (mm) | 14.9992 | 15.000 | −0.0008 |
+| Top face ∠ tilted face (°) | 15.0103 | 15.000 | +0.0103 |
+| Flatness, clean · least-squares P2V (mm) | 0.3717 | 0 | — |
+| Flatness, clean · minimum zone (mm) | 0.3596 | 0 | — |
+| Flatness, warped · least-squares P2V (mm) | 0.4374 | 0 | — |
+| Flatness, warped · minimum zone (mm) | 0.4276 | 0 | — |
+| Cylindricity (mm) | 0.3467 | 0 | — |
+
+: 3D measurement results vs analytic ground truth (noise $\sigma=0.05$ mm, fixed seed; the ideal flatness/cylindricity is 0, and the measured value is the noise floor) {#tbl-3d-results}
+
+## Flatness, Cylindricity, and GD&T {#sec-3d-gdt}
+
+Beyond dimensions, drawings also carry the frames of geometric dimensioning and tolerancing (GD&T), which speak not of "how much is measured" but of a **tolerance zone**: the toleranced face must lie entirely within a band of some thickness. This is fully consistent with the 2D tolerance-zone thinking of "parallelism/roundness/straightness" (@sec-geometric_measurement), only the band is promoted from between two lines in 2D to between two faces in 3D. The zone for **flatness** is the thickness between two parallel planes, within which all points of the toleranced face must lie; the zone for **cylindricity** is the annular shell between two coaxial cylinders. The starting point of this language is assembly function: as long as the toleranced face lies wholly within the zone, whatever its specific undulations, its mating with the counterpart is guaranteed. The universal recipe for evaluating them by vision is the same as in 2D: take the set of toleranced points, compute deviations against the evaluation datum, and **max−min is the minimum band width needed to contain the point set**.
+
+**Flatness.** With the fitted top-face plane as datum, the max−min of the points' signed perpendicular distances is the peak-to-valley value (P2V). The clean top face measures **0.3596 mm** (minimum-zone evaluation); a Gaussian bump of amplitude 0.1 mm is then superimposed at $(40,60)$ to simulate a local warp, and the flatness rises to **0.4276 mm** (@fig-3d-flatness). The 0.36 mm floor comes from the range of the $\sigma=0.05$ mm noise — flatness is an **extreme-value statistic**, and the denser the sampling, the larger the expected range (@sec-geometric_measurement already discussed how this is the opposite of averaging-class quantities, which get "more accurate with more points").
+
+![Top-face residual heatmap (blue-white-red diverging color bar, half-range ±0.15 mm, with the central white ellipse being the void where the boss footprint is excised). Left: clean top face, the random red-blue scatter being pure noise; right: after a 0.1 mm bump is added, an obvious red cluster (the bulge) appears at $(40,60)$ and the flatness rises from 0.36 to 0.43 mm.](figures/3d_measurement/flatness_plot.png){#fig-3d-flatness}
+
+**Cylindricity.** The radial distance of the boss side-wall points to the fitted axis, minus the radius, has a max−min that is the cylindricity, measured at **0.3467 mm** (ideal 0, noise limit $6\sigma\approx0.30$ mm, the measured value slightly above this because it includes the fitting degrees of freedom). @fig-3d-cylinder plots the radial deviations magnified 220× on the nominal circle, where the jagged red spikes are the point-by-point radial noise, with no systematic ellipse or polygon — showing that the fitted axis center is well centered and the boss body really is a true cylinder.
+
+![Polar plot of the boss radial deviations (deviations ×220 superimposed on the gray nominal circle): the red sawtooth is the radial noise of each side-wall point, evenly encircling with no systematic distortion, and the 0.3467 mm cylindricity comes entirely from the $\sigma=0.05$ mm random noise.](figures/3d_measurement/cylinder_fit.png){#fig-3d-cylinder}
+
+**Datum dependence.** For the same set of top-face points, switching the evaluation datum changes the flatness number: with the **least-squares** plane as datum the P2V is **0.3717 mm**, while with the **minimum zone** datum (fine-tuning the plane's tilt to make the containing band thinnest) it is **0.3596 mm**. This is the 3D reprise of the 2D "datum dispute over roundness" of @sec-geometric_measurement — the minimum zone gives the thinnest band by definition and is the very embodiment of the GD&T semantics; least squares is the most robust but its band width is systematically larger. So **any reported geometric tolerance must be reported together with its evaluation method**, otherwise the numbers from two machines are not comparable.
+
+::: {.column-margin}
+**Minimum zone ≤ least squares, always.** The minimum-zone datum is chosen specifically, among all possible datum planes, as the one giving the thinnest containing band, and the least-squares plane is merely one particular solution among them, so the minimum-zone evaluation value is necessarily no larger than the least-squares evaluation value (in this chapter 0.3596 ≤ 0.3717, and after the bump 0.4276 ≤ 0.4374 — both pairs verify this inequality).
+:::
+
+## SciVision Implementation {#sec-3d-scivision}
+
+The 3D geometric quantities are provided by `SciSv3DGeometryMeasure`, and the geometric tolerances by `SciSv3DGDTTools`. Compared with 2D there is one **key difference** that must be written down faithfully: **the 3D GDTTools return deviation values in real mm units**, rather than the normalized $[0,1]$ scores of the 2D `SciSvGDTTools` in the neighboring chapter @sec-3d_inspection — this chapter's `ChebyshevFlatness` returns 0.35962 and `Parallelism` returns 0.38615, both genuine millimeter deviations that can be thresholded directly against the drawing tolerance.
+
+The per-API on-machine measured status (the 3D module is broadly crash-prone/silent, see the engineering conventions for details):
+
+- **Working and matching the hand-written version**: `LeastSquarePlaneFit` (meanErr 0.0498, matching the hand-written value), `AngleFromPlanes` (top|step 0.011° confirming parallelism, top|tilted 15.011°), `LeastSquareCylinderFit` (r = 14.99914), `ChebyshevFlatness` (minimum zone, 0.35962 — agreeing to four digits with the hand-written minimum zone 0.3596, forming a strong cross-validation), `Parallelism` (0.38615 mm).
+- **Failing**: `PlanesDistance` returns error code 123501017 and yields 0 (a defect in its strict-parallelism tolerance check) — so **the step is computed by hand instead** (the perpendicular distance of the step-face centroid along the top-face normal).
+- **Inert, no output**: `ResidualFlatness` returns 0, unusable.
+
+::: {.column-margin}
+On this machine the 3D module is broadly crash-prone or silently returns 0, so SDK calls are uniformly placed in a **subprocess probe**: after the main process has produced its figures and numbers, it re-invokes its own `sdkprobe` branch via `system()` to poke the SDK, and a crash merely exits the subprocess without dragging down the main chain. This phase separation of "hand-written main chain, SDK as corroboration" is the uniform engineering strategy across the 3D chapters of Part IX of this book.
+:::
+
+```cpp
+SCIMV::SciSv3DGeometryMeasure gm;
+Sci3DPlane topPlane, stepPlane;  double meTop = 0;
+long rc = gm.LeastSquarePlaneFit(topA, 5.0, 5.0, 1, &topPlane, &meTop);
+double ang = 0;                                  // face angle: arccos of normal dot product
+rc = gm.AngleFromPlanes(topPlane, tiltPlane, &ang);     // top|tilted → 15.011°
+Sci3DCylinder cyl;  double meCyl = 0;
+rc = gm.LeastSquareCylinderFit(bossA, &cyl, &meCyl);    // cyl.Radius() = 14.99914
+
+SCIMV::SciSv3DGDTTools gdt;
+double fCheb = 0, par = 0;
+rc = gdt.ChebyshevFlatness(topA, 1, 0.0, &fCheb);       // minimum zone → 0.35962 mm
+rc = gdt.Parallelism(stepA, topPlane, 0, 0.0, &par);    // → 0.38615 mm (real mm)
+// step: PlanesDistance fails (123501017) → hand-written centroid perpendicular gives true 19.9960
+```
+
+The engineering strategy is consistent with 2D: **the entire measurement main chain uses hand-written least squares** (plane/circle/cylinder fitting are all deterministic, reproducible "mathematical objects"), and the SDK is placed in a subprocess probe for corroboration. This brings two benefits: first, the hand-written implementation is deterministic and reproducible, unaffected by 3D-module crashes, so the main chain can always produce numbers; second, the usable SDK APIs serve as an independent second implementation for cross-validation — `ChebyshevFlatness` independently reproduces the 0.3596 minimum-zone value through a completely different code path, and this "two implementations agreeing to four digits" is far more trustworthy than the self-corroboration of a single implementation. The complete project (including the generation of the five figures and all the prints of the subprocess probe) is in `code/3d_measurement/`.
+
+::: {.industry-case}
+[Industry Case: Flatness Acceptance of Engine Blocks]{.case-title}
+
+The cylinder-head mating face of a certain engine block required flatness at the µm level, yet acceptance was repeatedly mired in disputes. The supplier first accepted with a coordinate measuring machine (CMM) probing points: sparse sampling (a few dozen points) missed the local warp at the mating-face edge, so the reported flatness was optimistically biased and judged passing. The customer switched to a 3D surface scan with full-coverage sampling; the warp was caught, but among the hundreds of thousands of points the scanner's noise floor crept in too, and the flatness was pushed up by the extreme-value statistic. More thorny still was the evaluation method: the customer used the minimum-zone method, the supplier the least-squares method, and the same face yielded two numbers. The eventual resolution lay not in the algorithm but in the protocol — the inspection protocol stated three things in black and white: the evaluation method (minimum zone vs least squares), the sampling density (upper limit on point spacing), and the filter cutoff frequency. The lesson takes one sentence: **a 3D measurement report must carry the triplet — the value, the evaluation method, and the sampling/filtering conditions**; miss one, and the number has no comparability.
+:::
+
+## Summary {#sec-3d-summary}
+
+- **The measurement chain is isomorphic to 2D**: point cloud → fitted primitive (plane/cylinder) → geometric quantity (step/angle) → judgment (flatness/cylindricity); the geometric-quantity stage is exact formulas that introduce no new error, and the accuracy is entirely propagated from single-point noise through $1/\sqrt N$ fitting.
+- **Multi-point averaging squeezes the noise to the floor**: under $\sigma=0.05$ mm single-point noise, the radius is measured at 14.9992 (−0.0008) and the step at 19.9960 (−0.0040), both at noise-floor accuracy — a single face carries thousands of points, so the $\sqrt N$ advantage is even greater than in 2D.
+- **Band-width quantities are extreme-value statistics**: flatness 0.3596 (clean) → 0.4276 (0.1 mm bump) and cylindricity 0.3467 are all sensitive to sampling density and noise, the opposite of "more accurate with more points" dimensional quantities.
+- **Datum dependence must be reported together with the evaluation method**: for the same top face, the least-squares datum gives 0.3717 vs the minimum-zone datum 0.3596 (minimum zone ≤ least squares, always), and the SDK's `ChebyshevFlatness` independently reproduces the minimum-zone value — reporting a geometric tolerance without the evaluation method is as good as not reporting it.
+- **3D SDK units differ from 2D**: the 3D GDTTools return real mm values (not the 2D normalized $[0,1]$ scores); the usable APIs agree with the hand-written version to four digits, but `PlanesDistance` fails and `ResidualFlatness` is inert, so the main chain still relies on hand-written least squares with the SDK as corroboration.
+
+For a systematic treatment of uncertainty analysis for 3D geometric quantities and minimum-zone evaluation, see further the book by Steger et al. [@Steger2018].
