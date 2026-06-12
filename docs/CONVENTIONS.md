@@ -61,6 +61,13 @@
 - SciPointCloud 的 SciVector3dArray(float*,size) 构造函数惰性（Length=0）——须逐点 Append；点云类算法（ICP/Kabsch/kd-tree/PCA/PPF）多自包含手写，SDK 仅作 IO 与交叉验证
 - 分类器 SDK 有跨模块内存破坏：ManualThreshold 调用后同进程 KNN Train 崩溃 0xC0000005；MLP+SVM 训练后再 KNN Train 得静默坏模型；~100 次 KNN Classify 后再 Train 崩溃——特征提取与分类训练分两个进程相位，每块先全部 Train 再 Classify；KNN treeType=1 崩溃（只用 kd 树）；MLP/SVM InitializeModel 前须先调一次 LoadModel（文件不存在也行）；KNN 归一化用 z-score(2) 否则类名字符串乱码；KNN kd 树跨运行非确定（±1 样本翻转）
 
+## 真实样图（Smart3 1.9.2.2）
+- 源根：`C:\OPT\Smart3\Smart3_1.9.2.2\Samples`（标准格式：JPEG/BMP 单通道灰度、`.srt` magic 0400）。**禁用** `D:\OPT\Smart3_v2.0.0.0_2025.3.20\Samples`（VMProtect 加密，SDK 无法解码 rc=123303103）。
+- 每个用真实样图的章节：所用图复制进 `code/<章名>/sample/`（committed，工程自包含）；`main.cpp` 以相对路径 `sample\\xxx` 载入（cwd 为 code/<章名>）。
+- 2D：`SciImage::ReadImage("sample\\xxx.jpg")`（返回 bool，必须检查）。
+- 3D：`Sci3DFileOperation::LoadRangeImage(SciVar("sample\\xxx.srt"), &ri, false)`（链 Sci3DFileOperation.lib；rc=0 即成功；其向 stderr 打 "Directory does not exist." 为无害噪声）。`GetValue(row,col)` 返回原始计数，物理高度 = 计数×`ResolutionZ()`（`OffsetZ()` 为零点偏移）。
+- 数字一律来自真实运行；样图无真值时按测量值叙述，不编造真值对比。样图跑不通该章算法则保持合成并在报告说明。
+
 ## 验证门槛（每章完成时）
 - `pwsh scripts/build-zh.ps1` 与 `build-en.ps1` 全绿（HTML+PDF）
 - 渲染无缺图/缺引用警告、无 "?@" 残留
