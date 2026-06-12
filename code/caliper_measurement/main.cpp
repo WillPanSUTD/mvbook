@@ -1,15 +1,16 @@
 // 第 20 章 卡尺测量与亚像素定位
 //
-// SDK 使用：
-//   SciSvCaliper::Caliper —— 单边模式（mode=0/pattern=0）。实测本版 DLL 的若干怪癖：
-//     * 只有 polarity1=2 能找到边（语义实测为"由黑到白"，与头文件注释相反；0/1 均报 122504007）；
+// 真实样图：Smart3 卡尺示例方案 connector_001.jpg —— Micro-USB 连接器侧切面。
+//   暗背景上明亮的金属外壳与一排明亮的接触端子（pin）。每个端子是一条竖直亮条，
+//   端子两侧为暗背景：这正是卡尺的本职场景——沿水平方向搜索，量端子宽度与端子间距。
+//
+// SDK 使用：SciSvCaliper::Caliper —— 单边模式（mode=0/pattern=0）。本版 DLL 怪癖（与手册不符，实测）：
+//     * 只有 polarity1=2 能找到边（语义实测为"沿搜索方向由暗到亮"，与头文件注释相反；0/1 均报 122504007）；
 //     * 边对（edge2Idx>=1）从不输出宽度（widthArr 恒为 0），微分卡尺 mode=1 恒报 122504007；
 //     * 拟合线强制竖直（angle 恒 90），x = 各搜索行边缘位置的均值，坐标为像素角点约定（整数边界 +0.5）。
-//     因此"卡尺宽度"用两次单边调用（direction=2 找右边缘、direction=3 找左边缘）的 x 差实现，
-//     量出的是水平宽度 = 真实宽度 / cos(倾角)。
-//   SciSvLineLocator::LinePointsLocator —— 亚像素边缘点（每条搜索线一个点），配合自写 LSQ 拟合
-//     x = a*y + b（近竖直边，规避 FitLine 对竖直点集的缺陷），两线垂直距离即卡尺宽度。
-//     projectWidth（投影宽度，垂直搜索方向的灰度平均）的重复精度收益在此演示。
+//   因此端子宽度用两次单边调用求差：direction=2（从左向右）命中端子左缘（暗->亮），
+//   direction=3（从右向左）命中端子右缘（沿搜索方向同为暗->亮）；两条竖直拟合线 x 之差即宽度。
+//   SciSvLineLocator::LinePointsLocator —— 每条搜索线一个亚像素边缘点，作竖直宽度/倾角交叉验证。
 #pragma warning(disable:4828)   // SDK 头文件为 GBK 编码，/utf-8 下抑制 C4828
 #include "SciData.h"
 #include "SciSvCaliper.h"
@@ -17,58 +18,33 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <random>
 #include <vector>
 
-static const int W = 480, H = 360;
+static int W = 0, H = 0;                 // 运行时由样图决定
 static const double PI = 3.14159265358979323846;
-static const double EDGE_L = 180.3, EDGE_R = 300.3;   // 名义边缘位置（像素中心坐标），真值宽度 120.0
-static const double TILT_DEG = 2.0;                   // 工件倾角
-static const double GT_WIDTH = EDGE_R - EDGE_L;       // = 120.0（垂直于边缘的宽度）
 
-// 合成场景：背景 200，暗条 60，边缘在旋转坐标 u 上位于 EDGE_L/EDGE_R。
-// aa=true 时用解析抗锯齿渲染（1px 线性灰度斜坡，保留亚像素边缘相位）；
-// aa=false 时按像素中心硬判决（边缘量化到像素栅格，亚像素信息被破坏）。
-static std::vector<unsigned char> makeScene(double angDeg, double sigma, unsigned seed, bool aa) {
-    std::vector<unsigned char> img(W * H);
-    double a = angDeg * PI / 180.0, ca = std::cos(a), sa = std::sin(a);
-    for (int r = 0; r < H; ++r)
-        for (int c = 0; c < W; ++c) {
-            double u = (c - 240.0) * ca + (r - 180.0) * sa + 240.0;   // 旋转坐标（等距变换，宽度不变）
-            double cov;
-            if (aa) {
-                double l = u - EDGE_L + 0.5; l = l < 0 ? 0 : (l > 1 ? 1 : l);
-                double rr = EDGE_R - u + 0.5; rr = rr < 0 ? 0 : (rr > 1 ? 1 : rr);
-                cov = l * rr;                                          // 1px 斜坡的解析覆盖率
-            } else {
-                cov = (u >= EDGE_L && u <= EDGE_R) ? 1.0 : 0.0;        // 硬边缘
-            }
-            img[r * W + c] = (unsigned char)(200.0 - 140.0 * cov + 0.5);
-        }
-    if (sigma > 0) {
-        std::mt19937 rng(seed);
-        std::normal_distribution<double> n(0.0, sigma);
-        for (auto& p : img) {
-            int v = (int)(p + n(rng) + 0.5);
-            p = (unsigned char)(v < 0 ? 0 : (v > 255 ? 255 : v));
-        }
-    }
-    return img;
-}
+// 端子（pin）几何（connector_001.jpg，实测）：明亮竖条 ~34px 宽，暗间隙 ~40px。
+// 端子 A 约 x∈[1003,1037]，端子 B 约 x∈[1077,1109]；左缘梯度在 y∈[780,920] 强而稳定，
+// 此区间外端子顶/根部对比度骤降——卡尺 ROI 与逐行采样均限于该清晰带内。
+static const int BAND_Y0 = 790, BAND_Y1 = 900;
+static const int A_X0 = 985,  A_X1 = 1052;   // 仅含端子 A 的 ROI（两侧留暗边距）
+static const int B_X0 = 1058, B_X1 = 1125;   // 仅含端子 B 的 ROI
+static const int A_LEDGE_LO = 996, A_LEDGE_HI = 1012;   // 端子 A 左缘逐行亚像素搜索窗
 
-static void saveImg(std::vector<unsigned char> buf, int w, int h, const char* name) {
-    SciImage img(buf.data(), w, h, w, 1, SCI_IMAGE_8U);
+static void saveImg(const std::vector<unsigned char>& buf, int w, int h, const char* name) {
+    SciImage img(const_cast<unsigned char*>(buf.data()), w, h, w, 1, SCI_IMAGE_8U);
     char path[512];
     std::snprintf(path, sizeof(path), "..\\..\\figures\\caliper_measurement\\%s.png", name);
     if (!img.SaveImage(path)) { std::printf("save %s failed\n", name); std::exit(2); }
 }
 
-static void drawLine(std::vector<unsigned char>& buf, int x0, int y0, int x1, int y1, unsigned char v) {
+static void drawLine(std::vector<unsigned char>& buf, int w, int h,
+                     int x0, int y0, int x1, int y1, unsigned char v) {
     int dx = std::abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
     int dy = -std::abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
     int err = dx + dy;
     for (;;) {
-        if (x0 >= 0 && x0 < W && y0 >= 0 && y0 < H) buf[y0 * W + x0] = v;
+        if (x0 >= 0 && x0 < w && y0 >= 0 && y0 < h) buf[y0 * w + x0] = v;
         if (x0 == x1 && y0 == y1) break;
         int e2 = 2 * err;
         if (e2 >= dy) { err += dy; x0 += sx; }
@@ -76,34 +52,35 @@ static void drawLine(std::vector<unsigned char>& buf, int x0, int y0, int x1, in
     }
 }
 
-static void drawCross(std::vector<unsigned char>& buf, double x, double y, unsigned char v) {
+static void drawRect(std::vector<unsigned char>& buf, int w, int h,
+                     int x0, int y0, int x1, int y1, unsigned char v) {
+    drawLine(buf, w, h, x0, y0, x1, y0, v);
+    drawLine(buf, w, h, x1, y0, x1, y1, v);
+    drawLine(buf, w, h, x1, y1, x0, y1, v);
+    drawLine(buf, w, h, x0, y1, x0, y0, v);
+}
+
+static void drawCross(std::vector<unsigned char>& buf, int w, int h, double x, double y, unsigned char v) {
     int cx = (int)(x + 0.5), cy = (int)(y + 0.5);
-    for (int d = -3; d <= 3; ++d) {
-        if (cx + d >= 0 && cx + d < W && cy >= 0 && cy < H) buf[cy * W + cx + d] = v;
-        if (cy + d >= 0 && cy + d < H && cx >= 0 && cx < W) buf[(cy + d) * W + cx] = v;
+    for (int d = -4; d <= 4; ++d) {
+        if (cx + d >= 0 && cx + d < w && cy >= 0 && cy < h) buf[cy * w + cx + d] = v;
+        if (cy + d >= 0 && cy + d < h && cx >= 0 && cx < w) buf[(cy + d) * w + cx] = v;
     }
 }
 
-static void drawRect(std::vector<unsigned char>& buf, int x0, int y0, int x1, int y1, unsigned char v) {
-    drawLine(buf, x0, y0, x1, y0, v);
-    drawLine(buf, x1, y0, x1, y1, v);
-    drawLine(buf, x1, y1, x0, y1, v);
-    drawLine(buf, x0, y1, x0, y0, v);
-}
-
 static void stats(const std::vector<double>& v, double* mean, double* sd, double* mn, double* mx) {
-    double s = 0, s2 = 0; *mn = 1e9; *mx = -1e9;
+    double s = 0, s2 = 0; *mn = 1e18; *mx = -1e18;
     for (double w : v) { s += w; s2 += w * w; if (w < *mn) *mn = w; if (w > *mx) *mx = w; }
     *mean = s / v.size();
     double var = s2 / v.size() - *mean * *mean;
     *sd = std::sqrt(var > 0 ? var : 0);
 }
 
-// ---- SDK 卡尺：单边模式。direction=2 从左到右找右边缘（暗->亮），direction=3 从右到左找左边缘。
-// 返回拟合（竖直）边缘线的 x（像素角点约定），失败返回 -1。
-static double sdkEdgeX(SciImage& src, int direction) {
+// ---- SDK 卡尺：单边模式。direction=2 从左到右、direction=3 从右到左，polarity=2（暗->亮）。
+// ROI = [x0,y0]-[x1,y1]。返回拟合（竖直）边缘线的 x（像素角点约定），失败返回 -1。
+static double sdkEdgeX(SciImage& src, int x0, int y0, int x1, int y1, int direction) {
     SciROI roi;
-    SciPoint tl(150, 80), br(340, 280);
+    SciPoint tl(x0, y0), br(x1, y1);
     roi.GenRect1(tl, br);
     SciRegion region;
     EdgeDirection dir;
@@ -111,10 +88,10 @@ static double sdkEdgeX(SciImage& src, int direction) {
     dir.polarity1 = 2;          // 实测唯一可用极性（沿搜索方向暗->亮；与头文件注释相反）
     dir.polarity2 = 0;
     EdgeFilter filter;
-    filter.searchLineCount = 20; filter.edgeWidth = 2; filter.projectWidth = 1;
+    filter.searchLineCount = 20; filter.edgeWidth = 3; filter.projectWidth = 1;
     filter.sensitivity = 30; filter.strengthThresh = 30; filter.strengthLimit = 255;
     EdgeScoring scoring;
-    scoring.maxResultNum = 5; scoring.expectDist = 120; scoring.sortMethod = 0;
+    scoring.maxResultNum = 5; scoring.expectDist = 34; scoring.sortMethod = 0;
     double avg = 0;
     SciVarArray widthArr, scoreArr, ang1Arr, ang2Arr;
     int mxi = -1, mni = -1;
@@ -123,32 +100,51 @@ static double sdkEdgeX(SciImage& src, int direction) {
     long rc = cal.Caliper(src, roi, region, /*mode 卡尺*/0, dir, filter, /*trend*/0,
                           /*pattern 指定边缘*/0, /*edge1Idx*/1, /*edge2Idx 单边*/0, scoring,
                           &avg, &widthArr, &scoreArr, &mxi, &mni, &pos1, &ang1Arr, &pos2, &ang2Arr);
-    if (rc != 0 || pos1.Length() < 2) { std::printf("SciSvCaliper d=%d rc=%ld\n", direction, rc); return -1; }
-    return 0.5 * (pos1[0].x + pos1[1].x);   // 拟合线两端点（强制竖直，x 相同）
+    if (rc != 0 || pos1.Length() < 2) { std::printf("SciSvCaliper d=%d rc=%ld n=%d\n", direction, rc, pos1.Length()); return -1; }
+    return 0.5 * (pos1[0].x + pos1[1].x);   // 拟合线竖直，两端点 x 相同
 }
 
-// ---- LinePointsLocator 找一条近竖直边缘的亚像素点集，并自拟合 x = a*y + b
-static bool llEdgeFit(SciImage& src, int x0, int x1, int polarity, int projectWidth,
-                      double* a, double* b, SciPointArray* outPts = NULL) {
+// 给定 ROI 的端子左缘、右缘（两次单边调用），返回 width=右-左，并输出左右缘 x。
+static bool sdkPin(SciImage& src, int x0, int y0, int x1, int y1, double* xl, double* xr, double* width) {
+    double e2 = sdkEdgeX(src, x0, y0, x1, y1, 2);   // 从左向右搜索命中的边
+    double e3 = sdkEdgeX(src, x0, y0, x1, y1, 3);   // 从右向左搜索命中的边
+    if (e2 < 0 || e3 < 0) return false;
+    *xl = std::min(e2, e3); *xr = std::max(e2, e3); *width = *xr - *xl;   // 两缘按 x 排序
+    return true;
+}
+
+// ---- 自写：单行剖面的上升沿（暗->亮）亚像素位置（一阶差分极大 + 抛物线插值），失败返回 -1。
+static double subpixRisingEdge(const std::vector<unsigned char>& buf, int stride, int row, int xlo, int xhi) {
+    int kBest = -1; double dBest = -1e9;
+    for (int x = xlo; x + 1 <= xhi; ++x) {
+        double d = (double)buf[row * stride + x + 1] - buf[row * stride + x];
+        if (d > dBest) { dBest = d; kBest = x; }
+    }
+    if (kBest <= xlo || kBest + 1 >= xhi) return -1;
+    double d0 = (double)buf[row * stride + kBest]     - buf[row * stride + kBest - 1];
+    double d1 = (double)buf[row * stride + kBest + 1] - buf[row * stride + kBest];
+    double d2 = (double)buf[row * stride + kBest + 2] - buf[row * stride + kBest + 1];
+    double denom = d0 - 2 * d1 + d2;
+    double delta = denom != 0 ? 0.5 * (d0 - d2) / denom : 0;
+    return kBest + 0.5 + delta;   // 像素中心坐标
+}
+
+// ---- LinePointsLocator 找近竖直边缘点集，自拟合 x = a*y + b（规避 FitLine 竖直缺陷）
+static bool llEdgeFit(SciImage& src, int x0, int x1, int polarity,
+                      double* a, double* b, SciPointArray* outPts) {
     SciROI roi;
-    SciPoint tl(x0, 60), br(x1, 300);
+    SciPoint tl(x0, BAND_Y0), br(x1, BAND_Y1);
     roi.GenRect1(tl, br);
     SciRegion region;
     SCIMV::SciSvLineLocator loc;
     SciPointArray pts;
     long rc = loc.LinePointsLocator(src, roi, region, /*strengthThresh*/30, /*direction 左->右*/2,
-                                    polarity, /*edgeWidth*/2, projectWidth, /*edgeType 最佳*/2,
+                                    polarity, /*edgeWidth*/3, /*projectWidth*/1, /*edgeType 最佳*/2,
                                     /*searchLineCount*/16, /*findPointType 一阶导*/1, &pts);
-    if (rc != 0 || pts.Length() < 8) {
-        std::printf("LinePointsLocator rc=%ld pts=%d\n", rc, pts.Length());
-        return false;
-    }
-    double sy = 0, sx = 0, syy = 0, sxy = 0;
+    if (rc != 0 || pts.Length() < 8) { std::printf("LinePointsLocator rc=%ld pts=%d\n", rc, pts.Length()); return false; }
     int n = pts.Length();
-    for (int i = 0; i < n; ++i) {
-        sy += pts[i].y; sx += pts[i].x;
-        syy += pts[i].y * pts[i].y; sxy += pts[i].x * pts[i].y;
-    }
+    double sy = 0, sx = 0, syy = 0, sxy = 0;
+    for (int i = 0; i < n; ++i) { sy += pts[i].y; sx += pts[i].x; syy += pts[i].y * pts[i].y; sxy += pts[i].x * pts[i].y; }
     double d = n * syy - sy * sy;
     *a = (n * sxy - sx * sy) / d;
     *b = (sx - *a * sy) / n;
@@ -156,180 +152,157 @@ static bool llEdgeFit(SciImage& src, int x0, int x1, int polarity, int projectWi
     return true;
 }
 
-// 两条近平行边缘线的垂直距离（在 ROI 中心高度评估）
-static double llWidth(SciImage& src, int projectWidth, SciPointArray* ptsL = NULL, SciPointArray* ptsR = NULL,
-                      double* xLeft = NULL, double* fitA = NULL) {
-    double a1, b1, a2, b2;
-    if (!llEdgeFit(src, 150, 215, /*白->黑*/1, projectWidth, &a1, &b1, ptsL)) return -1;
-    if (!llEdgeFit(src, 270, 335, /*黑->白*/0, projectWidth, &a2, &b2, ptsR)) return -1;
-    double yc = 180.0;
-    double xl = a1 * yc + b1, xr = a2 * yc + b2;
-    double am = 0.5 * (a1 + a2);
-    if (xLeft) *xLeft = xl;
-    if (fitA) *fitA = a1;
-    return (xr - xl) / std::sqrt(1.0 + am * am);
-}
-
 int main() {
-    // ---------- 1. 场景：480x360，暗条名义宽度恰 120.0 px（解析抗锯齿亚像素边缘），倾 2°，噪声 σ=4
-    auto scene = makeScene(TILT_DEG, 4.0, 42, true);
-    saveImg(scene, W, H, "scene");
-    SciImage src(scene.data(), W, H, W, 1, SCI_IMAGE_8U);
-
-    double gtHoriz = GT_WIDTH / std::cos(TILT_DEG * PI / 180.0);   // 水平方向真值 = 120.073
-
-    // ---------- 2. SDK 卡尺：两次单边调用组成边对
-    double xR = sdkEdgeX(src, 2);     // 从左到右：搜到右边缘（暗->亮）
-    double xL = sdkEdgeX(src, 3);     // 从右到左：搜到左边缘（暗->亮）
-    if (xR < 0 || xL < 0) return 1;
-    double wSdk = xR - xL;            // 两条竖直拟合线的水平距离
-    std::printf("SDK Caliper: xL=%.4f xR=%.4f width=%.4f (GT horiz=%.4f, GT perp=%.1f, err=%.4f)\n",
-                xL, xR, wSdk, gtHoriz, GT_WIDTH, wSdk - gtHoriz);
-
-    // LinePointsLocator + 自拟合（垂直宽度，作为本章亚像素测量主力）
-    SciPointArray ptsL, ptsR;
-    double xlFit = 0, slope = 0;
-    double wLL = llWidth(src, 15, &ptsL, &ptsR, &xlFit, &slope);
-    if (wLL < 0) return 1;
-    std::printf("LinePointsLocator caliper: width=%.4f (GT=%.1f, err=%+.4f), fitted tilt=%.3f deg (GT=2.0)\n",
-                wLL, GT_WIDTH, wLL - GT_WIDTH, std::atan(-slope) * 180.0 / PI);
-
-    // 结果图：卡尺 ROI + SDK 拟合边缘线 + 亚像素边缘点
-    {
-        auto vis = scene;
-        drawRect(vis, 150, 80, 339, 279, 255);                       // SDK 卡尺 ROI
-        for (int r = 80; r < 280; ++r) {                             // SDK 拟合的两条（竖直）边缘线
-            int cl = (int)(xL + 0.5), cr = (int)(xR + 0.5);
-            if (cl >= 0 && cl < W) vis[r * W + cl] = 255;
-            if (cr >= 0 && cr < W) vis[r * W + cr] = 0;
+    // ---------- 1. 载入真实样图 ----------
+    SciImage src;
+    if (!src.ReadImage("sample\\connector_001.jpg")) { std::printf("ReadImage failed\n"); return 1; }
+    W = src.Width(); H = src.Height();
+    int ch = src.Channels(), step = src.Step();
+    std::printf("Loaded connector_001.jpg: %dx%d channels=%d step=%d\n", W, H, ch, step);
+    std::vector<unsigned char> buf(W * H);
+    const unsigned char* p = src.ImageData();
+    for (int r = 0; r < H; ++r)
+        for (int c = 0; c < W; ++c) {
+            const unsigned char* px = p + r * step + c * ch;
+            buf[r * W + c] = (ch >= 3) ? (unsigned char)(((int)px[0] + px[1] + px[2]) / 3) : px[0];
         }
-        for (int i = 0; i < ptsL.Length(); ++i) drawCross(vis, ptsL[i].x, ptsL[i].y, 255);
-        for (int i = 0; i < ptsR.Length(); ++i) drawCross(vis, ptsR[i].x, ptsR[i].y, 0);
-        saveImg(vis, W, H, "caliper_result");
-    }
+    saveImg(buf, W, H, "scene");
 
-    // ---------- 3. 重复精度研究：50 次独立噪声试验（种子 1000+t，逐试验固定）
-    std::vector<double> wsSdk, wsPw1, wsPw15;
-    for (int t = 0; t < 50; ++t) {
-        auto buf = makeScene(TILT_DEG, 4.0, 1000 + t, true);
-        SciImage img(buf.data(), W, H, W, 1, SCI_IMAGE_8U);
-        double r = sdkEdgeX(img, 2), l = sdkEdgeX(img, 3);
-        if (r < 0 || l < 0) return 1;
-        wsSdk.push_back(r - l);
-        double w1 = llWidth(img, 1);          // 无投影平均
-        double w15 = llWidth(img, 15);        // 垂直搜索方向 15px 投影平均
-        if (w1 < 0 || w15 < 0) return 1;
-        wsPw1.push_back(w1);
-        wsPw15.push_back(w15);
+    // ---------- 2. SDK 卡尺：端子宽度与端子间距（两次单边调用） ----------
+    double aL, aR, wA, bL, bR, wB;
+    if (!sdkPin(src, A_X0, BAND_Y0, A_X1, BAND_Y1, &aL, &aR, &wA)) return 1;
+    if (!sdkPin(src, B_X0, BAND_Y0, B_X1, BAND_Y1, &bL, &bR, &wB)) return 1;
+    double cA = 0.5 * (aL + aR), cB = 0.5 * (bL + bR);
+    double pitch = cB - cA;     // 端子中心间距
+    double gap   = bL - aR;     // 端子 A 右缘到端子 B 左缘的暗间隙宽度
+    std::printf("Pin A: left=%.4f right=%.4f width=%.4f  (center=%.4f)\n", aL, aR, wA, cA);
+    std::printf("Pin B: left=%.4f right=%.4f width=%.4f  (center=%.4f)\n", bL, bR, wB, cB);
+    std::printf("Pitch (A->B center)=%.4f   Gap (A.right->B.left)=%.4f\n", pitch, gap);
+
+    // ---------- 3. 亚像素重复精度：在 ROI 上下微移（±8px，17 次）下测同一组量，取标准差 ----------
+    std::vector<double> vWA, vWB, vPitch, vGap;
+    for (int dy = -8; dy <= 8; ++dy) {
+        double l1, r1, w1, l2, r2, w2;
+        if (!sdkPin(src, A_X0, BAND_Y0 + dy, A_X1, BAND_Y1 + dy, &l1, &r1, &w1) ||
+            !sdkPin(src, B_X0, BAND_Y0 + dy, B_X1, BAND_Y1 + dy, &l2, &r2, &w2)) {
+            std::printf("  (shift dy=%d skipped: caliper found no edge)\n", dy);
+            continue;
+        }
+        vWA.push_back(w1); vWB.push_back(w2);
+        vPitch.push_back(0.5 * (l2 + r2) - 0.5 * (l1 + r1));
+        vGap.push_back(l2 - r1);
     }
+    std::printf("Repeatability trials succeeded: %d / 17\n", (int)vWA.size());
     double m, sd, mn, mx;
-    stats(wsSdk, &m, &sd, &mn, &mx);
-    std::printf("Repeatability SDK caliper (50 trials):     mean=%.4f std=%.4f min=%.4f max=%.4f (GT horiz=%.4f)\n",
-                m, sd, mn, mx, gtHoriz);
-    double sd1, sd15;
-    stats(wsPw1, &m, &sd1, &mn, &mx);
-    std::printf("Repeatability LL projectWidth=1  (50 trials): mean=%.4f std=%.4f min=%.4f max=%.4f\n", m, sd1, mn, mx);
-    double meanAA15;
-    stats(wsPw15, &meanAA15, &sd15, &mn, &mx);
-    std::printf("Repeatability LL projectWidth=15 (50 trials): mean=%.4f std=%.4f min=%.4f max=%.4f\n", meanAA15, sd15, mn, mx);
-    std::printf("projection averaging gain: std %.4f -> %.4f (x%.1f better)\n", sd1, sd15, sd1 / sd15);
+    stats(vWA, &m, &sd, &mn, &mx);
+    std::printf("Repeatability Pin A width (17 ROI shifts): mean=%.4f std=%.4f min=%.4f max=%.4f\n", m, sd, mn, mx);
+    double sdWB; stats(vWB, &m, &sdWB, &mn, &mx);
+    std::printf("Repeatability Pin B width (17 ROI shifts): mean=%.4f std=%.4f min=%.4f max=%.4f\n", m, sdWB, mn, mx);
+    double sdPitch; stats(vPitch, &m, &sdPitch, &mn, &mx);
+    std::printf("Repeatability Pitch       (17 ROI shifts): mean=%.4f std=%.4f min=%.4f max=%.4f\n", m, sdPitch, mn, mx);
+    double sdGap; stats(vGap, &m, &sdGap, &mn, &mx);
+    std::printf("Repeatability Gap         (17 ROI shifts): mean=%.4f std=%.4f min=%.4f max=%.4f\n", m, sdGap, mn, mx);
 
-    // ---------- 4. 边缘剖面与亚像素定位可视化（左边缘，y=180 一条扫描线 + 15 行投影平均）
+    // ---------- 4. 逐搜索行亚像素边缘散布（端子 A 左缘）：自写抛物线插值，报告 edge-position σ ----------
+    std::vector<double> edgeXs;
+    for (int row = BAND_Y0; row <= BAND_Y1; ++row) {
+        double e = subpixRisingEdge(buf, W, row, A_LEDGE_LO, A_LEDGE_HI);
+        if (e > 0) edgeXs.push_back(e);
+    }
+    double eMean, eSd, eMn, eMx;
+    stats(edgeXs, &eMean, &eSd, &eMn, &eMx);
+    std::printf("Pin A left edge per-row subpixel (%d rows): mean=%.4f std=%.4f min=%.4f max=%.4f\n",
+                (int)edgeXs.size(), eMean, eSd, eMn, eMx);
+
+    // ---------- 5. LinePointsLocator 交叉验证：端子 A 的竖直宽度与倾角 ----------
     {
-        const int X0 = 168, X1 = 193, NPRO = X1 - X0 + 1;
-        std::vector<double> raw(NPRO), avg(NPRO, 0.0);
-        for (int i = 0; i < NPRO; ++i) raw[i] = scene[180 * W + X0 + i];
-        for (int r = 173; r <= 187; ++r)                       // 15 行投影平均（卡尺的降噪手段）
-            for (int i = 0; i < NPRO; ++i) avg[i] += scene[r * W + X0 + i];
-        for (auto& v : avg) v /= 15.0;
-        // 平均剖面的一阶差分极小值 + 抛物线插值 -> 亚像素边缘位置
-        int kBest = 1;
-        double dBest = 0;
-        std::vector<double> diff(NPRO - 1);
-        for (int i = 0; i + 1 < NPRO; ++i) {
-            diff[i] = avg[i + 1] - avg[i];
-            if (diff[i] < dBest) { dBest = diff[i]; kBest = i; }
+        double a1, b1, a2, b2;
+        SciPointArray ptsL, ptsR;
+        if (llEdgeFit(src, A_X0, (A_X0 + A_X1) / 2, /*暗->亮*/0, &a1, &b1, &ptsL) &&
+            llEdgeFit(src, (A_X0 + A_X1) / 2, A_X1, /*亮->暗*/1, &a2, &b2, &ptsR)) {
+            double yc = 0.5 * (BAND_Y0 + BAND_Y1);
+            double xl = a1 * yc + b1, xr = a2 * yc + b2, am = 0.5 * (a1 + a2);
+            double wPerp = (xr - xl) / std::sqrt(1.0 + am * am);
+            std::printf("LinePointsLocator Pin A: horiz width=%.4f perp width=%.4f tilt=%.3f deg\n",
+                        xr - xl, wPerp, std::atan(-a1) * 180.0 / PI);
         }
-        double d0 = diff[kBest - 1], d1 = diff[kBest], d2 = diff[kBest + 1];
+    }
+
+    // ---------- 6. 结果图：卡尺 ROI + 找到的边缘线（crop+放大） ----------
+    {
+        std::vector<unsigned char> vis = buf;
+        drawRect(vis, W, H, A_X0, BAND_Y0, A_X1, BAND_Y1, 255);
+        drawRect(vis, W, H, B_X0, BAND_Y0, B_X1, BAND_Y1, 255);
+        // 找到的竖直边缘线：左缘亮、右缘暗
+        for (double ex : {aL, bL}) { int c = (int)(ex + 0.5); for (int r = BAND_Y0; r <= BAND_Y1; ++r) if (c >= 0 && c < W) vis[r * W + c] = 255; }
+        for (double ex : {aR, bR}) { int c = (int)(ex + 0.5); for (int r = BAND_Y0; r <= BAND_Y1; ++r) if (c >= 0 && c < W) vis[r * W + c] = 0; }
+        // 逐行亚像素边缘点（端子 A 左缘）
+        for (int row = BAND_Y0; row <= BAND_Y1; row += 8) {
+            double e = subpixRisingEdge(buf, W, row, A_LEDGE_LO, A_LEDGE_HI);
+            if (e > 0) drawCross(vis, W, H, e, row, 128);
+        }
+        // crop + 3x 放大
+        const int CX0 = 955, CY0 = 715, CW = 220, CHh = 235, Z = 3;
+        std::vector<unsigned char> zoom(CW * Z * CHh * Z);
+        for (int r = 0; r < CHh * Z; ++r)
+            for (int c = 0; c < CW * Z; ++c)
+                zoom[r * CW * Z + c] = vis[(CY0 + r / Z) * W + CX0 + c / Z];
+        saveImg(zoom, CW * Z, CHh * Z, "caliper_result");
+    }
+
+    // ---------- 7. 边缘剖面图：端子 A 左缘，单行原始 vs 多行投影平均 + 亚像素位置 ----------
+    {
+        const int X0 = 988, X1 = 1015, NPRO = X1 - X0 + 1;
+        std::vector<double> raw(NPRO), avg(NPRO, 0.0);
+        int yMid = (BAND_Y0 + BAND_Y1) / 2;
+        for (int i = 0; i < NPRO; ++i) raw[i] = buf[yMid * W + X0 + i];
+        int nrows = 0;
+        for (int r = BAND_Y0; r <= BAND_Y1; ++r) { for (int i = 0; i < NPRO; ++i) avg[i] += buf[r * W + X0 + i]; ++nrows; }
+        for (auto& v : avg) v /= nrows;
+        // 平均剖面的亚像素边缘
+        int kBest = 1; double dBest = -1e9;
+        for (int i = 0; i + 1 < NPRO; ++i) { double d = avg[i + 1] - avg[i]; if (d > dBest) { dBest = d; kBest = i; } }
+        double d0 = avg[kBest] - avg[kBest - 1], d1 = avg[kBest + 1] - avg[kBest], d2 = avg[kBest + 2] - avg[kBest + 1];
         double denom = d0 - 2 * d1 + d2;
         double delta = denom != 0 ? 0.5 * (d0 - d2) / denom : 0;
-        double xSub = X0 + kBest + 0.5 + delta;                 // 像素中心坐标
-        std::printf("Edge profile @y=180: gradient-min at x=%d..%d, parabola subpixel edge=%.3f "
-                    "(LL fitted line @y=180: %.3f, both pixel-center coords)\n",
-                    X0 + kBest, X0 + kBest + 1, xSub, xlFit - 0.5);   // LL 输出为角点约定，-0.5 转像素中心
-        // 绘图：480x360，x 轴 = 像素列，y 轴 = 灰度 0..255
-        std::vector<unsigned char> plot(W * H, 255);
-        const int PL = 50, PR = 460, PT = 40, PB = 320;
+        double xSub = X0 + kBest + 0.5 + delta;
+        std::printf("Edge profile @pinA-left: parabola subpixel edge=%.3f (per-row mean=%.3f)\n", xSub, eMean);
+        const int PW = 900, PHh = 600;
+        std::vector<unsigned char> plot(PW * PHh, 255);
+        const int PL = 70, PR = 860, PT = 40, PB = 540;
         auto px = [&](double x) { return PL + (int)((x - X0) / (double)(NPRO - 1) * (PR - PL) + 0.5); };
         auto py = [&](double g) { return PB - (int)(g / 255.0 * (PB - PT) + 0.5); };
-        drawLine(plot, PL, PB, PR, PB, 0);
-        drawLine(plot, PL, PB, PL, PT, 0);
-        for (int i = 0; i < NPRO; i += 5) drawLine(plot, px(X0 + i), PB, px(X0 + i), PB + 5, 0);
-        for (int g = 0; g <= 250; g += 50) drawLine(plot, PL - 5, py(g), PL, py(g), 0);
-        for (int i = 0; i < NPRO; ++i) {                        // 原始单行采样：灰色小方块
+        drawLine(plot, PW, PHh, PL, PB, PR, PB, 0);
+        drawLine(plot, PW, PHh, PL, PB, PL, PT, 0);
+        for (int i = 0; i < NPRO; i += 5) drawLine(plot, PW, PHh, px(X0 + i), PB, px(X0 + i), PB + 6, 0);
+        for (int g = 0; g <= 250; g += 50) drawLine(plot, PW, PHh, PL - 6, py(g), PL, py(g), 0);
+        for (int i = 0; i < NPRO; ++i) {                  // 单行原始：灰色方块
             int cx = px(X0 + i), cy = py(raw[i]);
-            for (int rr = cy - 2; rr <= cy + 2; ++rr)
-                for (int cc = cx - 2; cc <= cx + 2; ++cc)
-                    if (rr >= 0 && rr < H && cc >= 0 && cc < W) plot[rr * W + cc] = 160;
+            for (int rr = cy - 3; rr <= cy + 3; ++rr) for (int cc = cx - 3; cc <= cx + 3; ++cc)
+                if (rr >= 0 && rr < PHh && cc >= 0 && cc < PW) plot[rr * PW + cc] = 160;
         }
-        for (int i = 1; i < NPRO; ++i)                          // 平均剖面：黑色折线
-            drawLine(plot, px(X0 + i - 1), py(avg[i - 1]), px(X0 + i), py(avg[i]), 0);
-        int xe = px(xSub);                                      // 亚像素边缘位置：竖直虚线
-        for (int r = PT; r <= PB; r += 6) drawLine(plot, xe, r, xe, r + 2, 0);
-        saveImg(plot, W, H, "edge_profile");
+        for (int i = 1; i < NPRO; ++i)                    // 平均剖面：黑色折线
+            drawLine(plot, PW, PHh, px(X0 + i - 1), py(avg[i - 1]), px(X0 + i), py(avg[i]), 0);
+        int xe = px(xSub);
+        for (int r = PT; r <= PB; r += 8) drawLine(plot, PW, PHh, xe, r, xe, r + 4, 0);
+        saveImg(plot, PW, PHh, "edge_profile");
     }
 
-    // ---------- 5. 偏差检验：抗锯齿渲染 vs 硬边缘渲染
-    // 5a. 无噪声、无旋转：量化偏差直接可见
+    // ---------- 8. 边缘梯度 8 倍放大：真实边缘的灰度渐变即亚像素信息的载体 ----------
     {
-        auto bufAA = makeScene(0.0, 0.0, 0, true);
-        auto bufHd = makeScene(0.0, 0.0, 0, false);
-        SciImage iAA(bufAA.data(), W, H, W, 1, SCI_IMAGE_8U);
-        SciImage iHd(bufHd.data(), W, H, W, 1, SCI_IMAGE_8U);
-        double xAA = 0, xHd = 0;
-        double wAA = llWidth(iAA, 15, NULL, NULL, &xAA);
-        double wHd = llWidth(iHd, 15, NULL, NULL, &xHd);
-        if (wAA < 0 || wHd < 0) return 1;
-        std::printf("Bias (no noise, no tilt): AA  edge x=%.3f (GT %.1f, bias %+.3f), width=%.4f (bias %+.4f)\n",
-                    xAA - 0.5, EDGE_L, xAA - 0.5 - EDGE_L, wAA, wAA - GT_WIDTH);
-        std::printf("Bias (no noise, no tilt): HARD edge x=%.3f (GT %.1f, bias %+.3f), width=%.4f (bias %+.4f)\n",
-                    xHd - 0.5, EDGE_L, xHd - 0.5 - EDGE_L, wHd, wHd - GT_WIDTH);
-        std::printf("  -> 硬边缘把 180.3 量化到像素栅格(180.5)，位置偏差 +0.2 px；两端相位相同故宽度偏差互相抵消\n");
-    }
-    // 5b. 有噪声 + 2° 倾斜的 50 次硬边缘试验：噪声/倾斜抖动使量化偏差平均化
-    {
-        std::vector<double> wsHd;
-        for (int t = 0; t < 50; ++t) {
-            auto buf = makeScene(TILT_DEG, 4.0, 1000 + t, false);
-            SciImage img(buf.data(), W, H, W, 1, SCI_IMAGE_8U);
-            double w = llWidth(img, 15);
-            if (w < 0) return 1;
-            wsHd.push_back(w);
-        }
-        double mh, sh, mnh, mxh;
-        stats(wsHd, &mh, &sh, &mnh, &mxh);
-        std::printf("Bias (sigma=4, tilt=2deg, 50 trials): AA mean=%.4f (bias %+.4f) vs HARD mean=%.4f (bias %+.4f)\n",
-                    meanAA15, meanAA15 - GT_WIDTH, mh, mh - GT_WIDTH);
+        const int CX0 = 992, CY0 = 790, CW = 26, CHh = 80, Z = 8;
+        std::vector<unsigned char> zoom(CW * Z * CHh * Z);
+        for (int r = 0; r < CHh * Z; ++r)
+            for (int c = 0; c < CW * Z; ++c)
+                zoom[r * CW * Z + c] = buf[(CY0 + r / Z) * W + CX0 + c / Z];
+        // 叠加亚像素边缘竖线（端子 A 左缘均值位置）
+        int xe = (int)((eMean - CX0) * Z + 0.5);
+        for (int r = 0; r < CHh * Z; r += 12) for (int rr = r; rr < r + 6 && rr < CHh * Z; ++rr)
+            if (xe >= 0 && xe < CW * Z) zoom[rr * CW * Z + xe] = (zoom[rr * CW * Z + xe] > 128 ? 0 : 255);
+        saveImg(zoom, CW * Z, CHh * Z, "edge_zoom");
     }
 
-    // ---------- 6. 左边缘 8 倍放大对比图：抗锯齿斜坡 vs 硬边缘阶梯（无噪声、2° 倾斜）
-    {
-        auto bufAA = makeScene(TILT_DEG, 0.0, 0, true);
-        auto bufHd = makeScene(TILT_DEG, 0.0, 0, false);
-        const int CX0 = 174, CW = 18, CY0 = 165, CH = 30, Z = 8, GAP = 8;
-        int zw = CW * Z * 2 + GAP, zh = CH * Z;
-        std::vector<unsigned char> zoom(zw * zh, 255);
-        for (int pass = 0; pass < 2; ++pass) {
-            const auto& s = pass == 0 ? bufAA : bufHd;
-            int ox = pass * (CW * Z + GAP);
-            for (int r = 0; r < CH * Z; ++r)
-                for (int c = 0; c < CW * Z; ++c)
-                    zoom[r * zw + ox + c] = s[(CY0 + r / Z) * W + CX0 + c / Z];
-        }
-        saveImg(zoom, zw, zh, "edge_zoom");
-    }
-
-    std::printf("CH20 EXAMPLE OK (SDK caliper w=%.4f; LL w=%.4f; std pw1=%.4f pw15=%.4f)\n",
-                wSdk, wLL, sd1, sd15);
+    std::printf("CH20 EXAMPLE OK (pinA w=%.4f pinB w=%.4f pitch=%.4f; width std=%.4f edge-pos std=%.4f)\n",
+                wA, wB, pitch, sd, eSd);
     return 0;
 }
