@@ -140,7 +140,7 @@ A connector/structural-part maker runs 100% online 3D inspection on multi-level 
 - **Local defects fit "normal" into a reference plane on the spot**: the central boss's top-face least-squares flatness RMS is only 15.4 µm, and the residual digs out two pits (0.440 mm²/644 µm, 0.014 mm²/818 µm) — the definition of a defect determines what quantity, and against what baseline, you use to measure it.
 - **In a real high-quality scan the detection limit is a one-sided size floor**: the pits, 600+ µm deep, are far above the 15 µm noise floor, with no false-alarm dilemma; the 0.014 mm² micro-pit (3–4 pixels wide) approaches the 0.02 mm lateral resolution — while the 58.7% invalid pixels (no-return) are the first wall a 3D inspection hits.
 
-For a more systematic treatment of industrial 3D surface inspection (including defect taxonomy and texture and statistical models), read further in the book by Steger et al. [@Steger2018].
+For a more systematic treatment of industrial 3D surface inspection (including defect taxonomy and texture and statistical models), read further in the book by Steger et al. [@Steger2018]. This chapter's "defect = deviation from normal" automated optical inspection paradigm, together with the range-image/2.5D inspection route, is given a full historical and methodological survey in Newman and Jain's review of automated visual inspection [@NewmanJain1995].
 
 ---
 

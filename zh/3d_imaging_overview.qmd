@@ -128,4 +128,4 @@
 - 选型按"表面类型 → 精度与视场 → 节拍与运动形态"三刀排除（见本节选型对照表）：漫反射全场看结构光、在线扫描看激光三角、镜面看 PMD、微观形貌看光度立体、显微精度看共聚焦、大场景低成本看双目；候选方案必须打样验证后再采购。
 - 所有三维系统共通三件事：标定决定精度上限（@sec-camera_calibration）、遮挡与缺数据需要明确的处理策略（@sec-point_cloud_preprocessing、@sec-icp_registration）、精度评定沿用重复性/准确度的语言（@sec-caliper_measurement）。
 
-接下来六章按表中顺序逐一展开：@sec-stereo_vision 讲对极几何与立体匹配，@sec-structured_light 讲相移与解包裹，@sec-laser_triangulation 讲光平面标定与剖面拼接，@sec-photometric_stereo 讲法向求解与积分，@sec-deflectometry 讲镜面条纹反射，@sec-confocal_focus_variation 讲清晰度评价与聚焦堆栈。三维成像的系统性论述可进一步参考 Steger 等人著作 [@Steger2018] 的 3D 成像与重建章节。
+接下来六章按表中顺序逐一展开：@sec-stereo_vision 讲对极几何与立体匹配，@sec-structured_light 讲相移与解包裹，@sec-laser_triangulation 讲光平面标定与剖面拼接，@sec-photometric_stereo 讲法向求解与积分，@sec-deflectometry 讲镜面条纹反射，@sec-confocal_focus_variation 讲清晰度评价与聚焦堆栈。三维成像的系统性论述可进一步参考 Steger 等人著作 [@Steger2018] 的 3D 成像与重建章节；Szeliski 的计算机视觉教材 [@Szeliski2022] 则从多视图几何与深度估计的角度，给出了被动与主动三维方法的统一视角。

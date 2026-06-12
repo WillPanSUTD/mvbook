@@ -149,6 +149,4 @@ What needs to be inspected on polished phone cover glass is sub-micron microscop
 - **Specularity is a hard boundary**: as the surface roughens, the fringe contrast collapses and the phase noise explodes ($h_{\min}$ degrades 5× at $\rho=0.7$), the mirror image of the structured-light modulation story; a semi-specular surface is troublesome for both methods.
 - **Reuse the phase machinery, mind the calibration**: phase shifting and unwrapping follow ch32 (`DecodePatterns` inert, written by hand), and the accuracy hinges on the screen-camera-reference-plane geometric calibration.
 
-For a systematic treatment of deflectometry and 3D measurement of specular surfaces, see further the book by Steger et al. [@Steger2018].
-</content>
-</invoke>
+The pioneering work on measuring specular free-form surfaces with phase measuring deflectometry is the paper by Knauer, Kaminski, and Häusler [@Knauer2004]; the principles, calibration, and application advances of the field are comprehensively surveyed by Huang et al. [@Huang2018]. The engineering treatment of deflectometry and 3D measurement of specular surfaces can be further consulted in the book by Steger et al. [@Steger2018].

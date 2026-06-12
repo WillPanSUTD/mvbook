@@ -162,4 +162,4 @@ sm.FindScaleImageModel(sceneImg, searchROI, model,
 - **尺度**作为第四维由 `scaleExtent` 打开，真实接插件随物距收缩，三张图依次解出尺度 1.000 / 0.850 / 0.650；尺度匹配补姿态，不替代标定。
 - SDK 侧记住几件事：mask 传 UNDEF、preGeneration=1、subpixel 只能 0、coarseScore $\le$ minScore；**软边缘的实拍图要全分辨率匹配并把金字塔压到 2 层**，否则连零件自身的图都匹配失败。
 
-形状匹配解决了"零件在哪儿"的最难形态；当待找的不是刚性轮廓而是颜色块或纹理特征时，还有特征匹配与颜色匹配可选（@sec-feature_color_matching）。形状匹配的原理与工程细节在 Steger 等人的著作中有最系统的论述 [@Steger2018]。
+形状匹配解决了"零件在哪儿"的最难形态；当待找的不是刚性轮廓而是颜色块或纹理特征时，还有特征匹配与颜色匹配可选（@sec-feature_color_matching）。基于边缘的形状匹配另有两条经典线索：Borgefors 的分层倒角匹配以距离变换度量轮廓相似度 [@Borgefors1988]，Belongie 等人的形状上下文则用分布直方图描述点集形状并求解对应 [@Belongie2002]。形状匹配的原理与工程细节在 Steger 等人的著作中有最系统的论述 [@Steger2018]。

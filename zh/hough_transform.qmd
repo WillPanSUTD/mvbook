@@ -119,4 +119,4 @@ rc = houghC.FindHoughCircles(src, fullROI, /*minDist*/ 100, /*edgeThreshold*/ 16
 - **霍夫的精度受累加器量化封顶**（本例圆心 2 px 网格、半径 0.2 px 步进；直线 ρ 偏差还受笔画两侧投票影响），工程套路是"霍夫粗定位 + 搜索线精测"，与 @sec-geometric_primitives 构成上下游。
 - **参数要锚定噪声、语义要实测验证**：内部 Canny 阈值低于噪声水平会产生幻影线/幻影圆；本章 SDK 的 `AngleCheck` 语义与文档相反、返回端点是边界裁剪点、角度是 $90^\circ-\theta$——关键语义一律用已知真值的合成图验证后再上线。
 
-霍夫变换的原始文献是 Duda 与 Hart 的经典论文 [@Duda1972Hough]；关于其变体（概率霍夫、广义霍夫）及与几何测量流水线的衔接，可进一步阅读 Steger 等人的著作 [@Steger2018]。
+霍夫变换的原始文献是 Duda 与 Hart 的经典论文 [@Duda1972Hough]；把它从直线推广到任意形状的，是 Ballard 的广义霍夫变换 [@Ballard1981]，而 Illingworth 与 Kittler 的综述系统梳理了各类变体与计算策略 [@Illingworth1988]。关于其与几何测量流水线的衔接，可进一步阅读 Steger 等人的著作 [@Steger2018]。

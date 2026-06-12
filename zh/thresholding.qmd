@@ -173,4 +173,4 @@ rc = th.AutoThreshold(img, roi, SCI_THRESHOLD_TYPE_BLACK, 6, 81, 20, 0, &t, &dst
 - **治理照明不均有两条等价路线**：先阴影补正再全局阈值（@sec-illumination），或直接局部自适应阈值（本章）。中间灰度图还有他用时选前者，只要二值图时选后者。
 - **二值图只是中点，不是终点**：残留的孤立噪点与毛糙边缘交给 @sec-morphology 的形态学清理，前景像素到目标的聚合与度量是 @sec-blob_analysis 的主题。
 
-关于阈值分割及其与区域提取算法的系统衔接，可进一步阅读 Steger 等人的著作 [@Steger2018]。
+本章的 Otsu 方法出自其 1979 年的原始论文 [@Otsu1979]；各类阈值化方法的系统比较与定量评测，可参阅 Sezgin 与 Sankur 的综述 [@Sezgin2004]；阈值分割在数字图像处理整体框架中的位置则见 Gonzalez 与 Woods 的教材 [@GonzalezWoods2018]。关于阈值分割及其与区域提取算法的系统衔接，可进一步阅读 Steger 等人的著作 [@Steger2018]。
