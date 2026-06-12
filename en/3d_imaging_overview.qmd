@@ -76,6 +76,7 @@ The six techniques compare as follows (the numbers are order-of-magnitude figure
 \rotatebox{90}{%
 \parbox{\dimexpr\textheight-3cm\relax}{%
 \small\centering
+{\bfseries Table 30.1\quad Selection comparison of the six 3D imaging techniques}\par\vspace{4pt}
 \begin{tabular}{p{2.8cm}p{2.8cm}p{2.8cm}p{3.2cm}p{2.8cm}p{2.5cm}p{2.8cm}}
 \toprule
 \textbf{Dimension} & \textbf{Stereo vision} & \textbf{Structured light} & \textbf{Laser triangulation} & \textbf{Photometric stereo} & \textbf{PMD} & \textbf{Focus / confocal} \\
@@ -124,7 +125,7 @@ A structural-parts plant required a 0.02 mm step-height judgment on the assemble
 - A 2D image is a projection of the three-dimensional world, and height information is lost in principle; tasks where "the quantity being measured is height" — coplanarity, step height, volume, scratch depth — must use 3D imaging.
 - 3D data has three forms — depth map (range image, 2.5D, one height per pixel), point cloud, and mesh — convertible into one another; most inline inspection is fine with single-view 2.5D, while true 3D requires multi-view stitching, costed separately.
 - The six techniques share one logic: **using a known geometric or optical constraint to turn height into a measurable image quantity** — disparity (stereo), phase (structured light), line displacement (laser triangulation), shading → normal (photometric stereo), reflected phase → slope (PMD), sharpness (focus methods); the image quantity also determines each one's failure mode.
-- Selection eliminates in three cuts along "surface type → accuracy and field of view → cycle time and motion pattern" (see @tbl-3o-selection): full-field diffuse goes to structured light, inline scanning to laser triangulation, specular to PMD, micro-relief to photometric stereo, microscopic accuracy to confocal, and large-scene low-cost to stereo; candidate solutions must be trial-verified before purchase.
+- Selection eliminates in three cuts along "surface type → accuracy and field of view → cycle time and motion pattern" (see the selection table in this section): full-field diffuse goes to structured light, inline scanning to laser triangulation, specular to PMD, micro-relief to photometric stereo, microscopic accuracy to confocal, and large-scene low-cost to stereo; candidate solutions must be trial-verified before purchase.
 - All 3D systems share three things in common: calibration sets the accuracy ceiling (@sec-camera_calibration), occlusion and missing data need an explicit handling strategy (@sec-point_cloud_preprocessing, @sec-icp_registration), and accuracy assessment follows the language of repeatability and accuracy (@sec-caliper_measurement).
 
 The next six chapters unfold one by one in the order of the table: @sec-stereo_vision covers epipolar geometry and stereo matching, @sec-structured_light covers phase shifting and unwrapping, @sec-laser_triangulation covers light-plane calibration and profile stitching, @sec-photometric_stereo covers normal solving and integration, @sec-deflectometry covers specular fringe reflection, and @sec-confocal_focus_variation covers sharpness evaluation and the focus stack. For a systematic treatment of 3D imaging, see further the chapters on 3D imaging and reconstruction in the book by Steger et al. [@Steger2018].
