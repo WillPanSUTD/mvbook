@@ -6,10 +6,22 @@
 ## 1. 背景与目标
 
 全书 42 章中约 34 章的实验图当前由 C++ 程序合成（固定随机种子、可复现）。
-作者提供了工业视觉软件 Smart3（`D:\OPT\Smart3_v2.0.0.0_2025.3.20\Samples`）的
-示例方案图库——145 张真实工业图（`.jpg`）与若干 3D 距离图（`.srt`）。
-目标：在样图能干净对应的章节，**把主实验换成真实样图**，让全书从"合成数据驱动"
-转为"真实工业数据驱动"，同时保留全书的诚实工程原则。
+作者提供了工业视觉软件 Smart3 的示例方案图库——真实工业图与若干 3D 距离图。
+目标：在样图能干净对应的章节，**把主实验换成真实样图**（用 `G:\SciVisionSDK`
+载入真实图、跑 SDK 算法、输出真实结果与真实数字、改写正文），让全书从"合成数据
+驱动"转为"真实工业数据驱动"，同时保留全书的诚实工程原则。
+
+**关键素材源（已实测）**：
+- ✅ 可用：`C:\OPT\Smart3\Smart3_1.9.2.2\Samples`（旧版 1.9.2.2）——标准格式，
+  实测 142 张可视图（135 JPEG + 7 BMP）+ 15 张 `.srt`（magic `0400`）。SDK 实测可加载：
+  `SciImage::ReadImage` 读 JPEG（2448×2048×1）与 BMP（1571×1053×1）均 ok=1；
+  `Sci3DFileOperation::LoadRangeImage` 读 `.srt` rc=0（1600×1600，resZ=0.001、offZ=32768，
+  GetValue 返回真实计数）。LoadRangeImage 会向 stderr 打 "Directory does not exist."
+  但 rc=0、数据有效，属无害噪声。
+- ❌ 不可用：`D:\OPT\Smart3_v2.0.0.0_2025.3.20\Samples`（新版 2.0）——全部 160 个图像/
+  距离文件均为 VMProtect 加密容器（magic `88 7d 1c … 3f 04 1f 00 … e5 4d`），
+  SciImage::ReadImage 与 LoadRangeImage 均无法解码（rc=123303103），仅 Smart3.exe 内可解。
+  **本项目一律改用上面的 1.9.2.2 源。**
 
 ## 2. 范围决策（已确认）
 
@@ -22,7 +34,7 @@
 
 ## 3. 章节 → 样图映射
 
-样图根目录：`D:\OPT\Smart3_v2.0.0.0_2025.3.20\Samples`（下表路径相对此根）。
+样图根目录：`C:\OPT\Smart3\Smart3_1.9.2.2\Samples`（下表路径相对此根；旧版 1.9.2.2，标准格式可加载）。
 
 | 章 | 文件 | 样图来源 | 备注 |
 |----|------|----------|------|
@@ -56,11 +68,12 @@ intensity_color_gap_measurement、shape_features、3d_imaging_overview（理论�
 
 ## 4. 自包含与素材管理
 
-- `D:\OPT\...` 路径在其它机器不存在，故每个转换章节**所用样图复制进仓库**，
+- `C:\OPT\...` 路径在其它机器不存在，故每个转换章节**所用样图复制进仓库**，
   置于 `code/<章名>/sample/`（committed），`build.ps1` 从该相对路径读取，工程自包含。
 - `.srt` 距离图约 1.8 MB/张，仅复制实际使用的少数几张。
-- 来源（取自授权的 Smart3 SDK 示例方案）记入 `docs/CONVENTIONS.md`。仓库为私有。
-- 优先直接以 SciImage 加载 `.jpg`；若某算法对 JPEG 压缩敏感，首次加载后转存 BMP/PNG 再用。
+- 来源（取自授权的 Smart3 1.9.2.2 示例方案）记入 `docs/CONVENTIONS.md`。仓库为私有。
+- 以 `SciImage::ReadImage` 加载 `.jpg`/`.bmp`（已实测 ok）；`.srt` 用
+  `Sci3DFileOperation::LoadRangeImage`（已实测 rc=0）。样图多为单通道灰度。
 
 ## 5. 执行策略
 
