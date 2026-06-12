@@ -23,96 +23,72 @@ static void saveImg(const std::vector<unsigned char>& buf, int w, int h, int ch,
 }
 
 // ============================================================
-// 第一部分：特征匹配（SciSvFeatureMatch，关键点 + 描述子）
+// 第一部分：特征匹配（SciSvFeatureMatch）——真实工业样图
+//   素材：Smart3 "特征匹配" 方案样图（转子/链轮零件，1000x800 8 位灰度）
+//   同一物理零件在 4 幅图中以不同位置、不同旋转出现，背景为暗场
 // ============================================================
-static const int W = 640, H = 480;  // 场景尺寸
-static const int T = 120;           // 模板边长
 
-// 模板形状（连续定义，旋转渲染无插值伪影）：
-// 亮托板 + 切角（不对称）+ 棋盘格纹理区 + 通孔 + 定位柱 + 暗槽——角点丰富
-static double shapeVal(double u, double v) {
-    if (u < 0 || u >= T || v < 0 || v >= T) return -1.0; // 模板外
-    double g = 80.0;                                      // 与场景背景同灰度
-    if (u < 10 || u >= 110 || v < 10 || v >= 110) return g;
-    if (u + v < 50) return g;                             // 左上切角（破坏对称性）
-    g = 190.0;                                            // 托板
-    if (u >= 20 && u < 68 && v >= 64 && v < 104) {        // 棋盘格区（4x3 格，角点密集）
-        int iu = (int)((u - 20) / 12), iv = (int)((v - 64) / 12);
-        g = ((iu + iv) & 1) ? 240.0 : 140.0;
-    }
-    double dx = u - 88.0, dy = v - 32.0;
-    if (dx * dx + dy * dy < 81.0) g = 50.0;               // 通孔 r=9
-    dx = u - 40.0; dy = v - 36.0;
-    if (dx * dx + dy * dy < 36.0) g = 245.0;              // 定位柱 r=6
-    if (u >= 76 && u < 104 && v >= 70 && v < 84) g = 50.0;// 暗槽
-    return g;
+// 载入灰度样图（8bpp 索引图按单通道读出；按 Step() 去行填充）
+static bool loadGray(const char* path, std::vector<unsigned char>& buf, int& w, int& h) {
+    SciImage img;
+    if (!img.ReadImage(path)) return false;
+    w = img.Width(); h = img.Height();
+    int ch = img.Channels(), step = img.Step();
+    unsigned char* d = img.ImageData();
+    buf.assign((size_t)w * h, 0);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            buf[(size_t)y * w + x] = d[(size_t)y * step + x * ch];
+    return true;
 }
 
-// 把模板绕其中心 (60,60) 旋转 angleDeg（图像坐标系）后渲染到场景，中心落在 (cx,cy)
-static void renderInstance(std::vector<unsigned char>& img, double cx, double cy, double angleDeg) {
-    double a = angleDeg * PI / 180.0, ca = std::cos(a), sa = std::sin(a);
-    for (int y = (int)cy - 90; y <= (int)cy + 90; ++y)
-        for (int x = (int)cx - 90; x <= (int)cx + 90; ++x) {
-            if (x < 0 || x >= W || y < 0 || y >= H) continue;
-            double dx = x - cx, dy = y - cy;
-            double u = 60.0 + ca * dx + sa * dy;   // 逆旋转回模板坐标
-            double v = 60.0 - sa * dx + ca * dy;
-            double g = shapeVal(u, v);
-            if (g >= 0) img[(size_t)y * W + x] = clamp8(g);
+// 亮零件的重心（阈值上的灰度加权）：零件在暗场上很亮，背景近黑，
+// 少量背景亮斑对加权重心影响可忽略——作为位置参照与裁剪中心
+static void brightCentroid(const std::vector<unsigned char>& img, int w, int h,
+                           int thr, double& cx, double& cy) {
+    double sx = 0, sy = 0, sw = 0;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            int v = img[(size_t)y * w + x];
+            if (v > thr) { sx += (double)x * v; sy += (double)y * v; sw += v; }
         }
+    cx = sw > 0 ? sx / sw : w * 0.5;
+    cy = sw > 0 ? sy / sw : h * 0.5;
 }
 
-// 真值：两个实例（中心 x, y, 图像坐标系角度）
-static const double GT[2][3] = {
-    { 160.0, 150.0,  0.0 },   // 0 原样
-    { 450.0, 300.0, 30.0 },   // 1 旋转 30 度
-};
-
-static std::vector<unsigned char> makeScene() {
-    std::vector<unsigned char> img((size_t)W * H, 80);
-    renderInstance(img, GT[0][0], GT[0][1], GT[0][2]);
-    renderInstance(img, GT[1][0], GT[1][1], GT[1][2]);
-    // 干扰：同亮度的"光板"（只有 4 个外角，无内部特征）与圆盘
-    for (int y = 70; y < 170; ++y)
-        for (int x = 290; x < 390; ++x) img[(size_t)y * W + x] = 190;
-    for (int y = 0; y < H; ++y)
-        for (int x = 0; x < W; ++x) {
-            double dx = x - 120.0, dy = y - 390.0;
-            if (dx * dx + dy * dy < 28.0 * 28.0) img[(size_t)y * W + x] = 190;
-        }
-    // 高斯噪声 sigma=4（固定种子保证可复现）
-    std::mt19937 rng(7);
-    std::normal_distribution<double> noise(0.0, 4.0);
-    for (auto& p : img) p = clamp8(p + noise(rng));
-    return img;
-}
-
-static void drawCross(std::vector<unsigned char>& buf, int w, int h, double x, double y, unsigned char val) {
+static void drawCross(std::vector<unsigned char>& buf, int w, int h, double x, double y,
+                      unsigned char val, int r = 9) {
     int cx = (int)(x + 0.5), cy = (int)(y + 0.5);
-    for (int d = -6; d <= 6; ++d) {
+    for (int d = -r; d <= r; ++d) {
         if (cx + d >= 0 && cx + d < w && cy >= 0 && cy < h) buf[(size_t)cy * w + cx + d] = val;
         if (cy + d >= 0 && cy + d < h && cx >= 0 && cx < w) buf[(size_t)(cy + d) * w + cx] = val;
     }
 }
 
-// 在 (cx,cy) 处画按 angleDeg（图像坐标系）旋转的 T x T 方框
+// 在 (cx,cy) 处画按 angleDeg（图像坐标系，y 向下）旋转、半边长 hx/hy 的方框
 static void drawBox(std::vector<unsigned char>& buf, int w, int h, double cx, double cy,
-                    double angleDeg, unsigned char val) {
+                    double hx, double hy, double angleDeg, unsigned char val) {
     double a = angleDeg * PI / 180.0, ca = std::cos(a), sa = std::sin(a);
-    const double cor[4][2] = { {-60,-60}, {60,-60}, {60,60}, {-60,60} };
+    const double cor[4][2] = { {-hx,-hy}, {hx,-hy}, {hx,hy}, {-hx,hy} };
+    int N = 1200;
     for (int e = 0; e < 4; ++e) {
         double x0 = cor[e][0], y0 = cor[e][1], x1 = cor[(e + 1) % 4][0], y1 = cor[(e + 1) % 4][1];
-        for (int t = 0; t <= 480; ++t) {
-            double u = x0 + (x1 - x0) * t / 480.0, v = y0 + (y1 - y0) * t / 480.0;
-            int x = (int)(cx + ca * u - sa * v + 0.5), y = (int)(cy + sa * u + ca * v + 0.5);
-            if (x >= 0 && x < w && y >= 0 && y < h) buf[(size_t)y * w + x] = val;
+        for (int t = 0; t <= N; ++t) {
+            double u = x0 + (x1 - x0) * t / N, v = y0 + (y1 - y0) * t / N;
+            int X = (int)(cx + ca * u - sa * v + 0.5), Y = (int)(cy + sa * u + ca * v + 0.5);
+            // 2px 线宽，亮暗背景上都可见
+            for (int oy = 0; oy <= 1; ++oy)
+                for (int ox = 0; ox <= 1; ++ox) {
+                    int xx = X + ox, yy = Y + oy;
+                    if (xx >= 0 && xx < w && yy >= 0 && yy < h) buf[(size_t)yy * w + xx] = val;
+                }
         }
     }
 }
 
 // 关键点标记：3x3 黑块 + 白心（亮暗背景上均可见）
-static void drawDot(std::vector<unsigned char>& buf, int w, int h, float fx, float fy) {
-    int cx = (int)(fx + 0.5f), cy = (int)(fy + 0.5f);
+static void drawDot(std::vector<unsigned char>& buf, int w, int h, double fx, double fy) {
+    int cx = (int)(fx + 0.5), cy = (int)(fy + 0.5);
     for (int dy = -1; dy <= 1; ++dy)
         for (int dx = -1; dx <= 1; ++dx) {
             int x = cx + dx, y = cy + dy;
@@ -122,7 +98,9 @@ static void drawDot(std::vector<unsigned char>& buf, int w, int h, float fx, flo
 }
 
 // ============================================================
-// 第二部分：颜色匹配（SciSvColorMatch，按参考色分类瓶盖色块）
+// 第二部分：颜色匹配（SciSvColorMatch）——合成数据
+//   说明：本章"特征匹配"工业样图为单通道灰度，无法驱动颜色匹配；
+//   故颜色匹配部分保持合成（红/绿/蓝/黄瓶盖分选），见正文说明。
 // ============================================================
 static const int P = 48;             // 色块图尺寸
 static const int CELL = 80;          // 测试网格单元
@@ -138,8 +116,6 @@ static const unsigned char REF[4][3] = {
 static const char* CNAME[4] = { "red", "green", "blue", "yellow" };
 static const double BRIGHT[GR] = { 0.8, 1.0, 1.2 };  // 亮度 ±20%
 
-// 渲染一个 48x48 BGR 色块：灰底 + 圆形瓶盖（参考色 x 亮度 + 每像素每通道 ±10 均匀噪声）
-// 仅瓶盖变亮/变暗，背景不变——模拟零件自身反射率/照度的局部变化
 static std::vector<unsigned char> makePatch(int colorIdx, double bright, std::mt19937& rng) {
     std::vector<unsigned char> buf((size_t)P * P * 3, 170);
     std::uniform_int_distribution<int> noise(-10, 10);
@@ -153,7 +129,6 @@ static std::vector<unsigned char> makePatch(int colorIdx, double bright, std::mt
     return buf;
 }
 
-// 色块圆盘内的 BGR 均值（手写基线用）
 static void diskMean(const std::vector<unsigned char>& img, int imgW, int x0, int y0, double mean[3]) {
     double s[3] = { 0, 0, 0 }; int n = 0;
     for (int y = 0; y < P; ++y)
@@ -184,130 +159,176 @@ static void drawBorder(std::vector<unsigned char>& buf, int w, int x0, int y0, i
         }
 }
 
-int main() {
-    // ======== 1. 特征匹配：合成模板与场景 ========
-    std::vector<unsigned char> tbuf((size_t)T * T);
-    for (int v = 0; v < T; ++v)
-        for (int u = 0; u < T; ++u)
-            tbuf[(size_t)v * T + u] = clamp8(shapeVal(u + 0.5, v + 0.5));
-    saveImg(tbuf, T, T, 1, "template");
-    auto scene = makeScene();
-    saveImg(scene, W, H, 1, "scene");
+// 搜索图列表（用于交叉匹配）
+struct Scene { const char* file; int w, h; std::vector<unsigned char> buf; double cx, cy; };
 
-    // ---- 训练特征模型（detector/descriptor STABLE，原始分辨率，尺度 [1,1]）----
+int main() {
+    // ======== 1. 特征匹配：载入真实样图 ========
+    const int BTHR = 90;                 // 零件/背景分割阈（仅用于求重心，不进入 SDK）
+    // 模型源：rotor_001（零件居中靠上）；搜索图：rotor_002/003/004（不同位姿）
+    std::vector<unsigned char> mimg; int MW = 0, MH = 0;
+    if (!loadGray("sample\\rotor_001.jpg", mimg, MW, MH)) {
+        std::printf("load model image failed\n"); return 1;
+    }
+    double mcx, mcy; brightCentroid(mimg, MW, MH, BTHR, mcx, mcy);
+    std::printf("model image rotor_001: %dx%d, part centroid=(%.1f,%.1f)\n", MW, MH, mcx, mcy);
+
+    // 裁出零件方块作为模板（半边长 240，零件半径约 210，留边）
+    const int HALF = 240, TW = 2 * HALF, TH = 2 * HALF;
+    int tx0 = (int)(mcx + 0.5) - HALF, ty0 = (int)(mcy + 0.5) - HALF;
+    if (tx0 < 0) tx0 = 0; if (ty0 < 0) ty0 = 0;
+    if (tx0 + TW > MW) tx0 = MW - TW; if (ty0 + TH > MH) ty0 = MH - TH;
+    std::vector<unsigned char> tbuf((size_t)TW * TH);
+    for (int y = 0; y < TH; ++y)
+        for (int x = 0; x < TW; ++x)
+            tbuf[(size_t)y * TW + x] = mimg[(size_t)(ty0 + y) * MW + (tx0 + x)];
+    saveImg(tbuf, TW, TH, 1, "template");
+    // 模板参考点（origin）默认为模板中心，对应整图坐标 (tx0+HALF, ty0+HALF) ≈ (mcx,mcy)
+    double originX = tx0 + HALF, originY = ty0 + HALF;
+
+    // ---- 训练特征模型 ----
     // SDK 怪癖（实测）：Create*Model 的 mask 必须传默认构造的 UNDEF ROI 表示整图；
-    // 传 GenRect1 全图矩形会导致"特征点不足"(122406005) / 颜色匹配失败(122407002)
+    // 传 GenRect1 全图矩形会导致"特征点不足"(122406005)
+    // 描述子选择（实测，关键）：STABLE 检测器 + STABLE 描述子在这种近旋转对称、
+    // 满布铸造纹理的零件上会误定位（002/004 偏 50~180px、尺度漂到 0.78/1.06）；
+    // 改用 FAST 描述子后三幅图全部在严格阈值 60 命中、中心误差≤1px、尺度≈1.00。
     SCIMV::SciSvFeatureMatch fm;
-    SciImage tmplImg(tbuf.data(), T, T, T, 1, SCI_IMAGE_8U);
+    SciImage tmplImg(tbuf.data(), TW, TH, TW, 1, SCI_IMAGE_8U);
     SciROI tmask;                            // UNDEF = 整图
 
     SciMatchModel fmodel;
     SciFeaturePointArray modelPts;
     bool featOK = false;
-    int usedDet = -1, usedThr = -1;
-    const int detTry[3] = { SCI_FEATUREMATCH_DETECTOR_STABLE,
-                            SCI_FEATUREMATCH_DETECTOR_FAST,
-                            SCI_FEATUREMATCH_DETECTOR_EDGEPOINT };
-    const int thrTry[3] = { 20, 10, 40 };
-    for (int di = 0; di < 3 && !featOK; ++di)
-        for (int ti = 0; ti < 3 && !featOK; ++ti) {
-            SciMatchModel m;
-            long rc = fm.CreateFeatureImageModel(tmplImg, tmask, detTry[di],
-                                                 SCI_FEATUREMATCH_DESCRIPTOR_STABLE,
-                                                 /*sampleStep*/ 1, /*scaleRange [1,1]*/ 0,
-                                                 thrTry[ti], &m);
-            if (rc != 0) {
-                std::printf("CreateFeatureImageModel det=%d thr=%d rc=%ld\n", detTry[di], thrTry[ti], rc);
-                continue;
-            }
-            SciFeaturePointArray pts;
-            long rc2 = fm.GetFeatureModelPoints(m, &pts);
-            std::printf("CreateFeatureImageModel det=%d thr=%d rc=0, model points=%d (GetFeatureModelPoints rc=%ld)\n",
-                        detTry[di], thrTry[ti], pts.Length(), rc2);
-            if (rc2 == 0 && pts.Length() >= 8) {
-                fmodel = m; modelPts = pts;
-                usedDet = detTry[di]; usedThr = thrTry[ti];
-                featOK = true;
-            }
+    int usedThr = 30;
+    {
+        long rc = fm.CreateFeatureImageModel(tmplImg, tmask, SCI_FEATUREMATCH_DETECTOR_STABLE,
+                                             SCI_FEATUREMATCH_DESCRIPTOR_FAST,
+                                             /*sampleStep*/ 1, /*scaleRange [1,1]*/ 0,
+                                             usedThr, &fmodel);
+        if (rc != 0) {
+            std::printf("CreateFeatureImageModel rc=%ld\n", rc);
+        } else {
+            long rc2 = fm.GetFeatureModelPoints(fmodel, &modelPts);
+            std::printf("CreateFeatureImageModel det=STABLE desc=FAST thr=%d rc=0, model points=%d "
+                        "(GetFeatureModelPoints rc=%ld)\n", usedThr, modelPts.Length(), rc2);
+            if (rc2 == 0 && modelPts.Length() >= 8) featOK = true;
         }
+    }
 
     int featFound = 0;
-    double featErrMax[3] = { 0, 0, 0 };  // 最大 |dx|,|dy|,|dAngle|
+    double selfPosErr = -1, selfAng = 0, selfScale = 0;
     if (featOK) {
         // 模板关键点可视化
         auto tvis = tbuf;
         for (int i = 0; i < modelPts.Length(); ++i)
-            drawDot(tvis, T, T, modelPts[i].x, modelPts[i].y);
-        saveImg(tvis, T, T, 1, "template_points");
+            drawDot(tvis, TW, TH, modelPts[i].x, modelPts[i].y);
+        saveImg(tvis, TW, TH, 1, "template_points");
+        std::printf("--- feature model (det=STABLE desc=FAST thr=%d): %d points from %dx%d crop ---\n",
+                    usedThr, modelPts.Length(), TW, TH);
 
-        // ---- 匹配：matcher STABLE ----
-        // SDK 怪癖（实测）：FindFeatureImageModel 即使 matchCount=2 也只返回 1 个实例
-        //（RANSAC 单实例定位语义）。多实例需"找到一个→抹除→再找"迭代。
-        // 旋转实例的内点率较低：matcherThreshold 实测需降到 10 才能命中。
-        auto work = scene;                   // 工作副本，逐个抹除已找到的实例
-        std::printf("--- feature match results (model: det=%d thr=%d) ---\n", usedDet, usedThr);
-        for (int pass = 0; pass < 2; ++pass) {
-            SciImage workImg(work.data(), W, H, W, 1, SCI_IMAGE_8U);
+        // ---- 自匹配：在模型源图 rotor_001 上找回模型（已知答案的精度校验）----
+        // 期望：中心 ≈ 模板原点 (originX,originY)，角度 ≈ 0，尺度 ≈ 1
+        {
+            SciImage selfImg(mimg.data(), MW, MH, MW, 1, SCI_IMAGE_8U);
             SciROI sroi;                     // UNDEF = 整图搜索
-            SciPointArray c; SciVarArray a, s;
-            long rc = -1; int usedMthr = -1;
             for (int mthr : { 60, 40, 20, 10, 5 }) {
-                SciPointArray cc; SciVarArray aa, ss;
-                rc = fm.FindFeatureImageModel(workImg, sroi, fmodel,
-                                              SCI_FEATUREMATCH_MATCHER_STABLE,
-                                              /*matcherThreshold*/ mthr, /*matchCount*/ 2,
-                                              &cc, &aa, &ss);
-                if (rc == 0 && cc.Length() > 0) { c = cc; a = aa; s = ss; usedMthr = mthr; break; }
-            }
-            if (usedMthr < 0) { std::printf("pass %d: no more instances (rc=%ld)\n", pass, rc); break; }
-            for (int i = 0; i < c.Length(); ++i) {
-                double x = c[i].x, y = c[i].y;
-                // SDK 角度为数学正方向（逆时针为正）；图像坐标系（y 向下）渲染角取反
-                double angImg = -a[i].D(), sc = s[i].D();
-                int g = 0; double bd = 1e30;
-                for (int j = 0; j < 2; ++j) {
-                    double d = (x - GT[j][0]) * (x - GT[j][0]) + (y - GT[j][1]) * (y - GT[j][1]);
-                    if (d < bd) { bd = d; g = j; }
+                SciPointArray c; SciVarArray a, s;
+                long rc = fm.FindFeatureImageModel(selfImg, sroi, fmodel,
+                                                   SCI_FEATUREMATCH_MATCHER_STABLE,
+                                                   mthr, 1, &c, &a, &s);
+                if (rc == 0 && c.Length() > 0) {
+                    double dx = c[0].x - originX, dy = c[0].y - originY;
+                    selfPosErr = std::sqrt(dx * dx + dy * dy);
+                    selfAng = a[0].D(); selfScale = s[0].D();
+                    std::printf("self-match rotor_001 (matcherThr=%d): pos=(%.2f,%.2f) vs origin (%.1f,%.1f) "
+                                "posErr=%.2f px, angle=%.3f deg, scale=%.4f\n",
+                                mthr, c[0].x, c[0].y, originX, originY, selfPosErr, selfAng, selfScale);
+                    break;
                 }
-                double ea = angImg - GT[g][2];
-                while (ea > 180) ea -= 360; while (ea < -180) ea += 360;
-                std::printf("pass %d (matcherThr=%d): pos=(%.2f,%.2f) angle=%.2f scale=%.3f | GT%d (%.0f,%.0f,%.0f deg) err=(%.2f,%.2f,%.2f deg)\n",
-                            pass, usedMthr, x, y, angImg, sc, g, GT[g][0], GT[g][1], GT[g][2],
-                            x - GT[g][0], y - GT[g][1], ea);
-                if (std::fabs(x - GT[g][0]) > featErrMax[0]) featErrMax[0] = std::fabs(x - GT[g][0]);
-                if (std::fabs(y - GT[g][1]) > featErrMax[1]) featErrMax[1] = std::fabs(y - GT[g][1]);
-                if (std::fabs(ea) > featErrMax[2]) featErrMax[2] = std::fabs(ea);
-                drawCross(scene, W, H, x, y, 0);          // 结果画回原场景副本用于出图
-                drawBox(scene, W, H, x, y, angImg, 255);
-                // 抹除该实例（覆盖为背景灰），让下一轮能找到其余实例
-                for (int yy = (int)y - 90; yy <= (int)y + 90; ++yy)
-                    for (int xx = (int)x - 90; xx <= (int)x + 90; ++xx)
-                        if (xx >= 0 && xx < W && yy >= 0 && yy < H)
-                            work[(size_t)yy * W + xx] = 80;
-                ++featFound;
             }
         }
 
-        // 场景关键点（注意：GetFeatureImagePoints 需要矩形 ROI，UNDEF ROI 报 122406101）
-        std::vector<unsigned char> sceneOrig = makeScene();   // 干净场景（确定性重建）
-        SciImage sceneImg(sceneOrig.data(), W, H, W, 1, SCI_IMAGE_8U);
-        SciROI proi;
-        SciPoint ptl(0, 0), pbr(W, H);
-        proi.GenRect1(ptl, pbr);
-        SciFeaturePointArray scenePts;
-        long rcp = fm.GetFeatureImagePoints(sceneImg, proi, fmodel, &scenePts);
-        std::printf("GetFeatureImagePoints (rect ROI) rc=%ld scene points=%d\n", rcp, scenePts.Length());
-        if (rcp == 0)
-            for (int i = 0; i < scenePts.Length(); ++i)
-                drawDot(scene, W, H, scenePts[i].x, scenePts[i].y);
-        saveImg(scene, W, H, 1, "feature_matches");
+        // ---- 交叉匹配：在另外三幅图中定位同一零件（不同位姿）----
+        const char* searchFiles[3] = { "sample\\rotor_002.jpg",
+                                       "sample\\rotor_003.jpg",
+                                       "sample\\rotor_004.jpg" };
+        std::vector<Scene> scenes(3);
+        std::vector<std::vector<unsigned char>> annots(3);
+        int OW = 0, OH = 0;                  // 搜索图统一尺寸
+        std::printf("--- cross-image feature match (model: rotor_001) ---\n");
+        for (int si = 0; si < 3; ++si) {
+            Scene& sc = scenes[si];
+            sc.file = searchFiles[si];
+            if (!loadGray(sc.file, sc.buf, sc.w, sc.h)) { std::printf("load %s failed\n", sc.file); return 1; }
+            OW = sc.w; OH = sc.h;
+            brightCentroid(sc.buf, sc.w, sc.h, BTHR, sc.cx, sc.cy);
+            annots[si] = sc.buf;             // 标注画布
+
+            SciImage workImg(sc.buf.data(), sc.w, sc.h, sc.w, 1, SCI_IMAGE_8U);
+            SciROI roi;                      // UNDEF = 整图搜索
+            // matcherThreshold 由高到低尝试，记录命中所需阈值
+            int usedMthr = -1; double X = 0, Y = 0, angImg = 0, scl = 0;
+            for (int mthr : { 60, 40, 20, 10, 5 }) {
+                SciPointArray c; SciVarArray a, s;
+                long rc = fm.FindFeatureImageModel(workImg, roi, fmodel,
+                                                   SCI_FEATUREMATCH_MATCHER_STABLE,
+                                                   mthr, 1, &c, &a, &s);
+                if (rc == 0 && c.Length() > 0) {
+                    X = c[0].x; Y = c[0].y;
+                    angImg = -a[0].D();      // SDK 角为数学正向，图像坐标系（y 下）取负
+                    scl = s[0].D();
+                    usedMthr = mthr;
+                    break;
+                }
+            }
+            if (usedMthr < 0) { std::printf("%s: NO MATCH\n", sc.file); continue; }
+            ++featFound;
+            double posErr = std::sqrt((X - sc.cx) * (X - sc.cx) + (Y - sc.cy) * (Y - sc.cy));
+            std::printf("%s (matcherThr=%d): pos=(%.2f,%.2f) angle=%.2f deg scale=%.4f | "
+                        "intensity centroid=(%.1f,%.1f) posErr=%.2f px\n",
+                        sc.file, usedMthr, X, Y, angImg, scl, sc.cx, sc.cy, posErr);
+
+            // 场景关键点（GetFeatureImagePoints 需要矩形 ROI，UNDEF 报 122406101）
+            SciImage sceneImg(sc.buf.data(), sc.w, sc.h, sc.w, 1, SCI_IMAGE_8U);
+            SciROI proi; SciPoint ptl(0, 0), pbr(sc.w, sc.h); proi.GenRect1(ptl, pbr);
+            SciFeaturePointArray scenePts;
+            long rcp = fm.GetFeatureImagePoints(sceneImg, proi, fmodel, &scenePts);
+            std::printf("    scene keypoints (rect ROI) rc=%ld count=%d\n", rcp, scenePts.Length());
+
+            // 标注：位姿方框 + 中心十字 + 模型点经位姿映射后的落点
+            double a = angImg * PI / 180.0, ca = std::cos(a), sa = std::sin(a);
+            drawBox(annots[si], sc.w, sc.h, X, Y, HALF * scl, HALF * scl, angImg, 255);
+            drawCross(annots[si], sc.w, sc.h, X, Y, 255, 12);
+            drawCross(annots[si], sc.w, sc.h, X, Y, 0, 6);
+            for (int i = 0; i < modelPts.Length(); ++i) {
+                double u = modelPts[i].x - HALF, v = modelPts[i].y - HALF;   // 模板中心为原点
+                double px = X + scl * (ca * u - sa * v);
+                double py = Y + scl * (sa * u + ca * v);
+                drawDot(annots[si], sc.w, sc.h, px, py);
+            }
+        }
+
+        // 输入图（@fig-fc-input 的 scene）：取 rotor_002 原图
+        saveImg(scenes[0].buf, scenes[0].w, scenes[0].h, 1, "scene");
+
+        // 结果montage：三幅搜索图横排，白色分隔条
+        if (OW > 0) {
+            int GAP = 6, MWtot = 3 * OW + 2 * GAP;
+            std::vector<unsigned char> montage((size_t)MWtot * OH, 255);
+            for (int si = 0; si < 3; ++si) {
+                int x0 = si * (OW + GAP);
+                for (int y = 0; y < OH; ++y)
+                    for (int x = 0; x < OW; ++x)
+                        montage[(size_t)y * MWtot + (x0 + x)] = annots[si][(size_t)y * OW + x];
+            }
+            saveImg(montage, MWtot, OH, 1, "feature_matches");
+        }
     } else {
         std::printf("SciSvFeatureMatch unusable: no parameter combo yielded a model with >=8 points\n");
     }
 
-    // ======== 2. 颜色匹配：参考色训练 + 12 色块分类 ========
+    // ======== 2. 颜色匹配：参考色训练 + 12 色块分类（合成，灰度样图无法驱动）========
     std::mt19937 crng(11);  // 颜色部分固定种子
-    // 参考色块（每色一张）并保存条带图
     std::vector<std::vector<unsigned char>> refPatch(4);
     std::vector<unsigned char> refStrip((size_t)GW * CELL * 3, 120);
     for (int k = 0; k < 4; ++k) {
@@ -320,7 +341,6 @@ int main() {
     }
     saveImg(refStrip, GW, CELL, 3, "color_refs");
 
-    // 训练 4 个颜色模型（自动金字塔，灵敏度 HIGH）
     SCIMV::SciSvColorMatch cm;
     SciMatchModel cmodel[4];
     bool colorOK = true;
@@ -333,7 +353,6 @@ int main() {
         if (rc != 0) colorOK = false;
     }
 
-    // 测试网格：行 = 亮度 0.8/1.0/1.2，列 = 颜色 red/green/blue/yellow
     std::vector<unsigned char> grid((size_t)GW * GH * 3, 120);
     for (int r = 0; r < GR; ++r)
         for (int c = 0; c < GC; ++c) {
@@ -346,12 +365,10 @@ int main() {
         }
 
     int sdkCorrect = 0, rawCorrect = 0, chromaCorrect = 0;
-    double trueScoreSum[GR] = { 0, 0, 0 };   // 各亮度行真类得分均值
-    double marginSum[GR] = { 0, 0, 0 };      // 各亮度行（真类得分-最强他类得分）
-    // 色块无旋转，但实测 angleExtent=0 会间歇性返回"匹配失败"(122407002)——统一用 10
-    const int angleExtent = 10;
+    double trueScoreSum[GR] = { 0, 0, 0 };
+    double marginSum[GR] = { 0, 0, 0 };
+    const int angleExtent = 10;   // 实测 angleExtent=0 间歇 122407002
     if (colorOK) {
-        // 参考色均值（手写基线）
         double refMean[4][3];
         for (int k = 0; k < 4; ++k) diskMean(refPatch[k], P, 0, 0, refMean[k]);
 
@@ -363,7 +380,7 @@ int main() {
         for (int r = 0; r < GR; ++r)
             for (int c = 0; c < GC; ++c) {
                 SciROI roi;
-                SciPoint tl(c * CELL, r * CELL), br((c + 1) * CELL, (r + 1) * CELL); // 排他端点
+                SciPoint tl(c * CELL, r * CELL), br((c + 1) * CELL, (r + 1) * CELL);
                 roi.GenRect1(tl, br);
                 double score[4] = { 0, 0, 0, 0 };
                 for (int k = 0; k < 4; ++k) {
@@ -372,7 +389,6 @@ int main() {
                                                      /*matchCount*/ 1, /*overlapRatio*/ 50,
                                                      /*startAngle*/ 0, angleExtent, /*angleStep*/ 1,
                                                      &ctr, &ang, &sc);
-                    // rc=122407002（无匹配）按得分 0 处理——他类模型在异色色块上属正常现象
                     if (rc == 0 && sc.Length() > 0) score[k] = sc[0].D();
                 }
                 int pred = 0;
@@ -384,7 +400,6 @@ int main() {
                 trueScoreSum[r] += score[c];
                 marginSum[r] += score[c] - other;
 
-                // 手写基线：圆盘均值 -> 原始 RGB 距离 / 色度（亮度归一化）距离
                 double m[3];
                 diskMean(grid, GW, c * CELL + 16, r * CELL + 16, m);
                 int rawPred = 0, chPred = 0; double rawBest = 1e30, chBest = 1e30;
@@ -408,7 +423,6 @@ int main() {
                             r, c, CNAME[c], BRIGHT[r], score[0], score[1], score[2], score[3],
                             CNAME[pred], ok ? "OK" : "NG", CNAME[rawPred], CNAME[chPred]);
 
-                // 标注：预测类参考色描边；判错再画黑色对角线
                 drawBorder(annotated, GW, c * CELL, r * CELL, (c + 1) * CELL, (r + 1) * CELL, REF[pred]);
                 if (!ok)
                     for (int t = 0; t < CELL; ++t)
@@ -431,10 +445,9 @@ int main() {
         std::printf("SciSvColorMatch unusable: model creation failed\n");
     }
 
-    std::printf("CH18 EXAMPLE OK (feature: modelPts=%d found=%d/2 errMax=(%.2f,%.2f,%.2f deg); "
-                "color: SDK acc=%d/12 raw=%d/12 chroma=%d/12)\n",
-                featOK ? modelPts.Length() : 0, featFound,
-                featErrMax[0], featErrMax[1], featErrMax[2],
+    std::printf("CH18 EXAMPLE OK (feature[REAL]: modelPts=%d found=%d/3 selfPosErr=%.2f; "
+                "color[SYNTH]: SDK acc=%d/12 raw=%d/12 chroma=%d/12)\n",
+                featOK ? modelPts.Length() : 0, featFound, selfPosErr,
                 sdkCorrect, rawCorrect, chromaCorrect);
     return 0;
 }
