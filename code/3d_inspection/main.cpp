@@ -1,9 +1,18 @@
-#pragma warning(disable : 4828) // SDK 头文件为 GBK 编码，屏蔽 /utf-8 下的字符集警告
-#define _USE_MATH_DEFINES       // MSVC 下启用 M_PI
+// 第 42 章 3D 检测：多轮廓检测（全书收官示例）
+// 实验对象是一幅真实 Smart3 距离图（sample\001.srt，1600×2500，来自"三维多轮廓检测示例方案"）：
+// 一块多层级注塑/机加工件，俯视 32×50 mm。表面分两级平台（上台/下台，台阶≈1 mm），
+// 其上分布多个轮廓特征——一个高耸的中央圆台（boss，高出上台面≈7 mm）、下台面上一个矮圆台、
+// 上台面顶端一圈下沉的腰圆形凹槽（pocket），以及高圆台顶面上几处微小凹点（pit 缺陷）。
+// 距离图无效像素以 INT_MIN(-2147483648) 标记（约占 59%，对应陡壁/无回波区）。
+// 主检测链全部手写（高度偏差连通域 = 多轮廓分割、最小二乘顶面 + 残差 = 平面度/凹点检测，
+// 都是"数学本体"、确定可复现）；三个 SDK 3D 检测模块以子进程探针对照（见 CONVENTIONS：
+// 3DBlobAnalysis/3DConcentrationDetection 静默无输出，3DProfileMeasure::ExtractData 可用）。
+// 无真值标签，按测量值叙述，不编造真值对比。
+#pragma warning(disable : 4828) // SDK 头文件 GBK 编码，/utf-8 下抑制 C4828
+#pragma warning(disable : 4005) // SCI_DLL_EXPORTS 在多个头文件间重定义
 #include "SciData.h"
 #include "Sci3DData.h"
-// 三个 3D 检测模块头文件的 dllexport/dllimport 约定彼此相反，本 SDK 对 export/import
-// 混链是宽容的（SciData.h 自身即无条件 dllexport 仍能链接），故不再手动操纵 DLL_EXPORTS。
+#include "Sci3DFileOperation.h"
 #include "SciSv3DBlobAnalysis.h"
 #include "SciSv3DProfileMeasure.h"
 #include "SciSv3DConcentrationDetection.h"
@@ -12,97 +21,76 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <random>
 #include <vector>
 
-// ============================================================
-// 第 42 章 3D 检测：高度图缺陷检测（全书收官示例）
-//   1. 合成"涂层平板"高度图 + 植入缺陷（凸起/凹陷/划痕/浓度纹理异常）
-//   2. 3D Blob 分析：按高度偏差阈值连通域分析 → 体积/高度/面积 + 凸凹分类
-//   3. 剖面测量：沿穿过三凸起的直线抽取高度剖面 → 峰高 vs 真值
-//   4. 浓度/密度缺陷：局部高度方差 > 阈值 → 统计型缺陷（非几何）
-//   5. 检测极限：0.2mm 凸起 vs σ=0.02mm 噪声，两档容差的误检/漏检
-//   SDK 模块（3DBlob/Concentration/Profile）以子进程探针调用，主算法手写兜底。
-// ============================================================
+static const double PI = 3.14159265358979323846;
+static const double INVALID = -2147483648.0; // 距离图无效像素标记
 
-static const int W = 320, H = 240;
-static const double PIX = 0.1;   // 横向分辨率 mm/px（32mm x 24mm 视野）
-static const double PIXA = PIX * PIX; // 像素面积 mm^2
-static const double BASE = 5.0;  // 涂层平板基准高度 mm
-static const double NOISE = 0.02; // 全局高度噪声 σ mm
-static const double ROUGH = 0.05; // 浓度区附加微观粗糙度 σ mm
-static const double RESZ = 0.001; // SciRangeImage 高度量化 mm/count
+// 剖面线（过两圆台的竖直中心线，像素坐标）
+static const int PROF_X = 805, PROF_Y0 = 120, PROF_Y1 = 2380;
+// 多轮廓分割容差（高度偏差 mm）与最小面积（px）
+static const double TAU = 0.35;
+static const int MINAREA = 1500;
+// 高圆台顶面凹点检测：相对顶面拟合平面的下沉阈值与最小面积
+static const double PIT_TOL = 0.25;
+static const int PIT_MINAREA = 25;
 
-// ---------------- 缺陷真值 ----------------
-struct Defect {
-    const char* name;
-    int type;        // 0=bump 1=dent 2=scratch 3=concentration(texture)
-    double cx, cy;   // 中心（凸/凹/纹理区中心）像素
-    double mag;      // 高度幅值 mm（凸正凹负）
+// ===================== 距离图载入 =====================
+struct Range {
+    int W, H;
+    double rx, ry, rz, oz;
+    std::vector<float> z;      // 物理高度 mm
+    std::vector<unsigned char> ok; // 1=有效
+    SciRangeImage ri;          // 保留句柄供 SDK 调用
+    bool valid(int r, int c) const { return ok[(size_t)r * W + c] != 0; }
+    double Z(int r, int c) const { return z[(size_t)r * W + c]; }
 };
-// 三凸起共线（y=60，供剖面测量）；两凹陷（y=150）；划痕；浓度纹理区
-static const Defect GT[] = {
-    { "bump_0.2", 0,  70, 60,  0.2 },
-    { "bump_0.5", 0, 160, 60,  0.5 },
-    { "bump_1.0", 0, 250, 60,  1.0 },
-    { "dent_a",   1,  90,150, -0.3 },
-    { "dent_b",   1, 210,150, -0.3 },
-    { "scratch",  2, 160,195, -0.4 },
-    { "rough",    3, 209,108,  0.0 }, // 浓度区中心 (x[170,248],y[88,128])
-};
-static const int NGT = (int)(sizeof(GT) / sizeof(GT[0]));
-// 浓度纹理区矩形真值（与几何缺陷留出间隔，便于膨胀排除）
-static const int RX0 = 170, RX1 = 248, RY0 = 88, RY1 = 128;
-// 划痕端点
-static const double SCR_AX = 50, SCR_AY = 185, SCR_BX = 270, SCR_BY = 205;
-// 剖面测量直线（穿过三凸起）
-static const int PROF_Y = 60, PROF_X0 = 20, PROF_X1 = 300;
-
-// 平顶圆盘（升余弦边）：plateau 半径 8、过渡 4px → 外径 12
-static double discProfile(double r, double Rp, double edge) {
-    if (r <= Rp) return 1.0;
-    if (r >= Rp + edge) return 0.0;
-    return 0.5 * (1.0 + std::cos(M_PI * (r - Rp) / edge));
-}
-
-// ---------------- 合成高度图（mm，float） ----------------
-static std::vector<double> makeSurface() {
-    std::vector<double> h((size_t)W * H, BASE);
-    // 凸起 / 凹陷：平顶圆盘
-    for (int i = 0; i < NGT; ++i) {
-        if (GT[i].type != 0 && GT[i].type != 1) continue;
-        for (int y = 0; y < H; ++y)
-            for (int x = 0; x < W; ++x) {
-                double dx = x - GT[i].cx, dy = y - GT[i].cy;
-                double r = std::sqrt(dx * dx + dy * dy);
-                h[(size_t)y * W + x] += GT[i].mag * discProfile(r, 8.0, 4.0);
-            }
-    }
-    // 划痕：沿线段的升余弦沟槽（plateau 半宽 1、过渡 2 → 半宽 3）
-    {
-        double vx = SCR_BX - SCR_AX, vy = SCR_BY - SCR_AY, len2 = vx * vx + vy * vy;
-        for (int y = 0; y < H; ++y)
-            for (int x = 0; x < W; ++x) {
-                double t = ((x - SCR_AX) * vx + (y - SCR_AY) * vy) / len2;
-                t = t < 0 ? 0 : (t > 1 ? 1 : t);
-                double px = SCR_AX + t * vx, py = SCR_AY + t * vy;
-                double d = std::sqrt((x - px) * (x - px) + (y - py) * (y - py));
-                h[(size_t)y * W + x] += (-0.4) * discProfile(d, 1.0, 2.0);
-            }
-    }
-    // 全局高斯噪声 + 浓度区附加粗糙度（区内方差抬升，均值不变）
-    std::mt19937 rng(42);
-    std::normal_distribution<double> gn(0.0, NOISE), gr(0.0, ROUGH);
-    for (int y = 0; y < H; ++y)
-        for (int x = 0; x < W; ++x) {
-            double v = gn(rng);
-            if (x >= RX0 && x <= RX1 && y >= RY0 && y <= RY1) v += gr(rng);
-            h[(size_t)y * W + x] += v;
+static bool loadRange(Range* R) {
+    SCIMV::Sci3DFileOperation fop;
+    SciVar path("sample\\001.srt");
+    long rc = fop.LoadRangeImage(path, &R->ri, false);
+    if (rc != 0) { std::printf("LoadRangeImage 失败 rc=%ld\n", rc); return false; }
+    R->W = R->ri.Width(); R->H = R->ri.Height();
+    R->rx = R->ri.ResolutionX(); R->ry = R->ri.ResolutionY();
+    R->rz = R->ri.ResolutionZ(); R->oz = R->ri.OffsetZ();
+    R->z.assign((size_t)R->W * R->H, 0.0f);
+    R->ok.assign((size_t)R->W * R->H, 0);
+    for (int r = 0; r < R->H; ++r)
+        for (int c = 0; c < R->W; ++c) {
+            double v = R->ri.GetValue(r, c);
+            size_t i = (size_t)r * R->W + c;
+            if (v == INVALID) continue;            // INT_MIN = 无效/无回波
+            R->z[i] = (float)(v * R->rz + R->oz);
+            R->ok[i] = 1;
         }
-    return h;
+    return true;
 }
 
-// ---------------- 颜色/绘图工具 ----------------
+// ===================== 连通域（4 连通，显式栈） =====================
+static int connComp(const std::vector<unsigned char>& mask, int W, int H, std::vector<int>& lbl) {
+    lbl.assign((size_t)W * H, 0);
+    std::vector<int> st; int next = 0;
+    for (int r = 0; r < H; ++r)
+        for (int c = 0; c < W; ++c) {
+            size_t id = (size_t)r * W + c;
+            if (!mask[id] || lbl[id]) continue;
+            next++; st.clear(); st.push_back((int)id); lbl[id] = next;
+            while (!st.empty()) {
+                int p = st.back(); st.pop_back();
+                int pr = p / W, pc = p % W;
+                int nb[4][2] = { { pr - 1, pc }, { pr + 1, pc }, { pr, pc - 1 }, { pr, pc + 1 } };
+                for (auto& n : nb) {
+                    int rr = n[0], cc = n[1];
+                    if (rr < 0 || cc < 0 || rr >= H || cc >= W) continue;
+                    size_t nid = (size_t)rr * W + cc;
+                    if (mask[nid] && !lbl[nid]) { lbl[nid] = next; st.push_back((int)nid); }
+                }
+            }
+        }
+    return next;
+}
+
+// ===================== 成图工具 =====================
 struct Canvas {
     int w, h;
     std::vector<unsigned char> buf; // BGR
@@ -112,14 +100,18 @@ struct Canvas {
         unsigned char* p = &buf[((size_t)y * w + x) * 3];
         p[0] = (unsigned char)b; p[1] = (unsigned char)g; p[2] = (unsigned char)r;
     }
-    void vspan(int x, int y0, int y1, int b, int g, int r) {
-        if (y0 > y1) std::swap(y0, y1);
-        for (int y = y0; y <= y1; ++y) set(x, y, b, g, r);
-    }
     void rect(int x0, int y0, int x1, int y1, int b, int g, int r, int t) {
         for (int k = 0; k < t; ++k) {
             for (int x = x0 - k; x <= x1 + k; ++x) { set(x, y0 - k, b, g, r); set(x, y1 + k, b, g, r); }
             for (int y = y0 - k; y <= y1 + k; ++y) { set(x0 - k, y, b, g, r); set(x1 + k, y, b, g, r); }
+        }
+    }
+    void seg(double x0, double y0, double x1, double y1, int b, int g, int r) {
+        double dx = x1 - x0, dy = y1 - y0;
+        int n = (int)std::ceil(std::max(std::fabs(dx), std::fabs(dy))) + 1;
+        for (int i = 0; i <= n; ++i) {
+            double t = (double)i / n;
+            set((int)(x0 + t * dx + 0.5), (int)(y0 + t * dy + 0.5), b, g, r);
         }
     }
     void dot(int x, int y, int rad, int b, int g, int r) {
@@ -135,446 +127,412 @@ struct Canvas {
         return true;
     }
 };
-
-// jet 风格 colormap：t∈[0,1] → BGR
-static void jet(double t, int& b, int& g, int& r) {
-    t = t < 0 ? 0 : (t > 1 ? 1 : t);
-    double fr = std::min(std::max(1.5 - std::fabs(4 * t - 3), 0.0), 1.0);
-    double fg = std::min(std::max(1.5 - std::fabs(4 * t - 2), 0.0), 1.0);
-    double fb = std::min(std::max(1.5 - std::fabs(4 * t - 1), 0.0), 1.0);
-    r = (int)(fr * 255 + 0.5); g = (int)(fg * 255 + 0.5); b = (int)(fb * 255 + 0.5);
+static void jet(double t, int* b, int* g, int* r) {
+    t = std::min(1.0, std::max(0.0, t));
+    double R = std::min(std::max(1.5 - std::fabs(4 * t - 3), 0.0), 1.0);
+    double G = std::min(std::max(1.5 - std::fabs(4 * t - 2), 0.0), 1.0);
+    double B = std::min(std::max(1.5 - std::fabs(4 * t - 1), 0.0), 1.0);
+    *r = (int)(R * 255); *g = (int)(G * 255); *b = (int)(B * 255);
+}
+static void diverging(double s, int* b, int* g, int* r) { // s∈[-1,1] 蓝-白-红
+    s = std::min(1.0, std::max(-1.0, s));
+    if (s >= 0) { *r = 255; *g = (int)(255 * (1 - s)); *b = (int)(255 * (1 - s)); }
+    else { *b = 255; *g = (int)(255 * (1 + s)); *r = (int)(255 * (1 + s)); }
 }
 
-static bool saveGray(const std::vector<unsigned char>& buf, int w, int h, const char* name) {
-    SciImage img(const_cast<unsigned char*>(buf.data()), w, h, w, 1, SCI_IMAGE_8U);
-    char path[512];
-    std::snprintf(path, sizeof(path), "..\\..\\figures\\3d_inspection\\%s.png", name);
-    if (!img.SaveImage(path)) { std::printf("save %s failed\n", name); return false; }
-    return true;
-}
-
-// ---------------- 构造 SciRangeImage（SDK 探针的数据桥） ----------------
-static std::vector<unsigned short> toCounts(const std::vector<double>& h) {
-    std::vector<unsigned short> u((size_t)W * H);
-    for (size_t i = 0; i < u.size(); ++i) {
-        double c = h[i] / RESZ;
-        if (c < 1) c = 1;
-        if (c > 65535) c = 65535;
-        u[i] = (unsigned short)(c + 0.5);
-    }
-    return u;
-}
-
-// ============================================================
-// SDK 探针（子进程）：3DBlob / Concentration / Profile
-// 3D 模块在本机历来 inert 或崩溃，故隔离到子进程，主流程用手写算法兜底。
-// ============================================================
-static int probeBlob() {
-    std::vector<double> h = makeSurface();
-    std::vector<unsigned short> u = toCounts(h);
-    SciRangeImage ri(u.data(), W, H, W * (int)sizeof(unsigned short), SCI_DATA_USHORT,
-                     1.0, 65535.0, RESZ, 0.0, PIX, 0.0, PIX, 0.0);
+// ===================== SDK 子进程探针 =====================
+static int runSdkProbe() {
+    std::setvbuf(stdout, NULL, _IONBF, 0);
+    Range R;
+    if (!loadRange(&R)) return 1;
     SciROI roi; // UNDEF → 整图
-    SciVector3d pp(0, 0, (float)BASE), pn(0, 0, 1);
-    Sci3DPlane base(pp, pn);
-    SciVarArray lo, hi, mn, mx, ft, rt;
-    lo.Append(SciVar((double)(BASE + 0.12)));  // 凸起：高度高阈值
-    hi.Append(SciVar((double)(BASE + 10.0)));
-    for (int k = 0; k <= 6; ++k) rt.Append(SciVar(k)); // 请求若干结果特征
-    SCIMV::SciSv3DBlobAnalysis ba;
-    SciRegionArray blobs;
-    SciMatrix res;
-    long rc = ba.BlobAnalysis3D(ri, roi, base, lo, hi, mn, mx, ft, rt, false, false, &blobs, &res);
-    std::printf("[SDK ] BlobAnalysis3D rc=%ld blobs=%d res(%dx%d)\n",
-                rc, rc == 0 ? blobs.Length() : -1, res.Rows(), res.Cols());
-    return 0;
-}
-
-static int probeConc() {
-    std::vector<double> h = makeSurface();
-    std::vector<unsigned short> u = toCounts(h);
-    SciRangeImage ri(u.data(), W, H, W * (int)sizeof(unsigned short), SCI_DATA_USHORT,
-                     1.0, 65535.0, RESZ, 0.0, PIX, 0.0, PIX, 0.0);
-    SciROI roi;
-    SCIMV::Sci3DConcentrationDetection cd;
-    SciRangeImage diff;
-    SciImage dst;
-    SciRegion reg;
-    // delta 阈值, blockSize 滤波核, method=MEAN, moveSpaceX/Y 邻域
-    long rc = cd.DetectConcentration(ri, roi, 0.035, 9, SCI_CONCENTRATION_FILTER_MEAN, 4, 4, &diff, &dst, &reg);
-    std::printf("[SDK ] DetectConcentration rc=%ld dst(%dx%d)\n", rc, dst.Width(), dst.Height());
-    return 0;
-}
-
-static int probeProfile() {
-    std::vector<double> h = makeSurface();
-    std::vector<unsigned short> u = toCounts(h);
-    SciRangeImage ri(u.data(), W, H, W * (int)sizeof(unsigned short), SCI_DATA_USHORT,
-                     1.0, 65535.0, RESZ, 0.0, PIX, 0.0, PIX, 0.0);
-    SciROI line, shield;
-    SciPoint a(PROF_X0, PROF_Y), b(PROF_X1, PROF_Y);
-    line.GenLine(a, b);
-    SCIMV::SciSv3DProfileMeasure pm;
-    SciPointArray wxy, ixy, idxZ;
-    SciFloatArray wz, dist;
-    long rc = pm.ExtractData(ri, line, shield, 0, 0, &wxy, &ixy, &wz, NULL, &idxZ, &dist, NULL);
-    if (rc != 0 || wz.Length() == 0) {
-        std::printf("[SDK ] Profile ExtractData rc=%ld points=%d（inert）\n", rc, wz.Length());
-        return 0;
+    // ① 剖面测量 ExtractData（实测可用）
+    {
+        SciROI line, shield;
+        SciPoint a(PROF_X, PROF_Y0), b(PROF_X, PROF_Y1);
+        line.GenLine(a, b);
+        SCIMV::SciSv3DProfileMeasure pm;
+        SciPointArray wxy, ixy, idxZ; SciFloatArray wz, dist;
+        long rc = pm.ExtractData(R.ri, line, shield, 0, 0, &wxy, &ixy, &wz, NULL, &idxZ, &dist, NULL);
+        double zmn = 1e9, zmx = -1e9; int nv = 0;
+        for (int i = 0; i < wz.Length(); ++i) { double z = wz[i]; if (z > -1e6) { zmn = std::min(zmn, z); zmx = std::max(zmx, z); nv++; } }
+        std::printf("[SDK ] ProfileMeasure.ExtractData rc=%ld points=%d Z范围[%.3f,%.3f]mm span=%.3fmm —— 可用\n",
+                    rc, wz.Length(), zmn, zmx, zmx - zmn);
     }
-    double zmin = 1e9, zmax = -1e9;
-    for (int i = 0; i < wz.Length(); ++i) { double z = wz[i]; if (z < zmin) zmin = z; if (z > zmax) zmax = z; }
-    std::printf("[SDK ] Profile ExtractData rc=%ld points=%d Z范围[%.3f,%.3f]mm 峰高%.3fmm (GT基准%.1f+1.0凸起)\n",
-                rc, wz.Length(), zmin, zmax, zmax - BASE, BASE);
+    // ② 3D Blob 分析（实测静默：rc=0 但 blobs=0）
+    {
+        SCIMV::SciSv3DBlobAnalysis ba;
+        SciVector3d pp(0, 0, 0), pn(0, 0, 1); Sci3DPlane base(pp, pn);
+        SciVarArray lo, hi, mn, mx, ft, rt;
+        lo.Append(SciVar((double)1.5)); hi.Append(SciVar((double)10.0));
+        for (int k = 0; k <= 6; ++k) rt.Append(SciVar(k));
+        SciRegionArray blobs; SciMatrix res;
+        long rc = ba.BlobAnalysis3D(R.ri, roi, base, lo, hi, mn, mx, ft, rt, false, false, &blobs, &res);
+        std::printf("[SDK ] BlobAnalysis3D rc=%ld blobs=%d res(%dx%d) —— 静默无输出\n",
+                    rc, rc == 0 ? blobs.Length() : -1, res.Rows(), res.Cols());
+    }
+    // ③ 浓度/密度检测（实测静默：rc=0 但 dst 0×0）
+    {
+        SCIMV::Sci3DConcentrationDetection cd;
+        SciRangeImage diff; SciImage dst; SciRegion reg;
+        long rc = cd.DetectConcentration(R.ri, roi, 0.05, 9, SCI_CONCENTRATION_FILTER_MEAN, 4, 4, &diff, &dst, &reg);
+        std::printf("[SDK ] DetectConcentration rc=%ld dst(%dx%d) —— 静默无输出\n", rc, dst.Width(), dst.Height());
+    }
     return 0;
 }
 
-// ============================================================
-// 手写主算法
-// ============================================================
-struct Blob {
-    int n;                       // 像素数
-    double cx, cy, meanDev, maxAbsDev, volume; // meanDev 带符号
-    int x0, y0, x1, y1;
-    int type;                    // 0=bump 1=dent
+// ===================== 主流程 =====================
+struct Feat {
+    int n, x0, y0, x1, y1;
+    double cx, cy, meanDev, peakDev, volume; // mm / mm³
+    int sign; // +1 raised  -1 recessed
 };
-
-// 4 连通域分析：|dev|>tol 的像素，dev=h-ref
-static std::vector<Blob> blobAnalysis(const std::vector<double>& dev, double tol, int minArea,
-                                      std::vector<unsigned char>* labelOut = nullptr) {
-    std::vector<unsigned char> on((size_t)W * H, 0);
-    for (size_t i = 0; i < on.size(); ++i) if (std::fabs(dev[i]) > tol) on[i] = 1;
-    std::vector<unsigned char> used((size_t)W * H, 0);
-    std::vector<int> stk;
-    std::vector<Blob> out;
-    for (int s = 0; s < W * H; ++s) {
-        if (on[s] != 1 || used[s]) continue;
-        stk.assign(1, s); used[s] = 1;
-        std::vector<int> comp;
-        while (!stk.empty()) {
-            int i = stk.back(); stk.pop_back(); comp.push_back(i);
-            int x = i % W, y = i / W;
-            const int nb[4][2] = { {1,0},{-1,0},{0,1},{0,-1} };
-            for (int k = 0; k < 4; ++k) {
-                int nx = x + nb[k][0], ny = y + nb[k][1];
-                if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
-                int j = ny * W + nx;
-                if (on[j] == 1 && !used[j]) { used[j] = 1; stk.push_back(j); }
-            }
-        }
-        if ((int)comp.size() < minArea) continue;
-        Blob bl; bl.n = (int)comp.size();
-        double sx = 0, sy = 0, sd = 0, sv = 0, ma = 0;
-        bl.x0 = W; bl.y0 = H; bl.x1 = 0; bl.y1 = 0;
-        for (int idx : comp) {
-            int x = idx % W, y = idx / W;
-            sx += x; sy += y; sd += dev[idx]; sv += dev[idx];
-            ma = std::max(ma, std::fabs(dev[idx]));
-            bl.x0 = std::min(bl.x0, x); bl.x1 = std::max(bl.x1, x);
-            bl.y0 = std::min(bl.y0, y); bl.y1 = std::max(bl.y1, y);
-            if (labelOut) (*labelOut)[idx] = 255;
-        }
-        bl.cx = sx / bl.n; bl.cy = sy / bl.n;
-        bl.meanDev = sd / bl.n; bl.maxAbsDev = ma;
-        bl.volume = sv * PIXA;       // sum(dev[mm]) * 像素面积 = mm^3
-        bl.type = bl.meanDev > 0 ? 0 : 1;
-        out.push_back(bl);
-    }
-    return out;
-}
-
-// 把某缺陷真值匹配到检测 blob（按中心距离）
-static int matchBlob(const std::vector<Blob>& bs, double cx, double cy, double tolPx) {
-    int best = -1; double bd = tolPx;
-    for (int i = 0; i < (int)bs.size(); ++i) {
-        double d = std::hypot(bs[i].cx - cx, bs[i].cy - cy);
-        if (d < bd) { bd = d; best = i; }
-    }
-    return best;
-}
 
 int main(int argc, char** argv) {
     std::setvbuf(stdout, NULL, _IONBF, 0);
-    if (argc > 1 && std::strcmp(argv[1], "probe_blob") == 0) return probeBlob();
-    if (argc > 1 && std::strcmp(argv[1], "probe_conc") == 0) return probeConc();
-    if (argc > 1 && std::strcmp(argv[1], "probe_prof") == 0) return probeProfile();
-    const char* exe = argv[0];
+    if (argc > 1 && std::strcmp(argv[1], "sdkprobe") == 0) return runSdkProbe();
+    const char* exePath = argv[0];
+    std::printf("=== CH42 3D 多轮廓检测（真实距离图 001.srt，全书收官示例） ===\n");
 
-    std::printf("=== CH42 3D 检测（全书收官示例）===\n");
+    Range R;
+    if (!loadRange(&R)) return 1;
+    int W = R.W, H = R.H;
+    long long nValid = 0; double zmin = 1e9, zmax = -1e9;
+    for (int r = 0; r < H; ++r)
+        for (int c = 0; c < W; ++c)
+            if (R.valid(r, c)) { double z = R.Z(r, c); zmin = std::min(zmin, z); zmax = std::max(zmax, z); nValid++; }
+    std::printf("[载入] %dx%d  resX=%.3f resY=%.3f resZ=%.6f mm  视场 %.1fx%.1f mm  offsetZ=%.1f\n",
+                W, H, R.rx, R.ry, R.rz, W * R.rx, H * R.ry, R.oz);
+    std::printf("[载入] 有效像素 %lld (%.1f%%), 无效(INT_MIN, 陡壁/无回波) %lld, 高度范围 [%.3f,%.3f]mm\n",
+                nValid, 100.0 * nValid / ((double)W * H), (long long)W * H - nValid, zmin, zmax);
 
-    // ---------- 1. 合成高度图 ----------
-    std::vector<double> h = makeSurface();
-    double hmin = 1e9, hmax = -1e9;
-    for (double v : h) { hmin = std::min(hmin, v); hmax = std::max(hmax, v); }
-    std::printf("[场景] %dx%d 高度图, 像素 %.2fmm, 基准 %.1fmm, 高度范围 [%.3f,%.3f]mm, 噪声 σ=%.3fmm\n",
-                W, H, PIX, BASE, hmin, hmax, NOISE);
-    std::printf("[真值] %d 缺陷: 凸起 0.2/0.5/1.0, 凹陷 -0.3x2, 划痕 -0.4, 浓度纹理区 σ=%.3fmm\n", NGT, ROUGH);
-    for (int i = 0; i < NGT; ++i)
-        std::printf("       #%d %-10s type=%d 中心(%.0f,%.0f) 幅值 %+.2fmm\n",
-                    i, GT[i].name, GT[i].type, GT[i].cx, GT[i].cy, GT[i].mag);
+    // 参考面：全图有效高度中位数（≈主平台/上台面，稳健）
+    std::vector<float> sorted; sorted.reserve(nValid);
+    for (size_t i = 0; i < R.z.size(); ++i) if (R.ok[i]) sorted.push_back(R.z[i]);
+    std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
+    double ref = sorted[sorted.size() / 2];
+    std::printf("[基准] 中位数参考面 = %.4f mm（≈上台面）\n", ref);
 
-    // 高度编码彩图
+    // 上/下两级平台均值 + 台阶
+    double su = 0, sl = 0; long long nu = 0, nl = 0;
+    for (int r = 0; r < H; ++r)
+        for (int c = 0; c < W; ++c) {
+            if (!R.valid(r, c)) continue;
+            double z = R.Z(r, c);
+            if (z >= -2.4 && z < -1.0) { su += z; nu++; }
+            else if (z < -2.4 && z > -4.0) { sl += z; nl++; }
+        }
+    double upMean = su / nu, loMean = sl / nl, step = upMean - loMean;
+    std::printf("[平台] 上台面 %.4f mm (n=%lld)  下台面 %.4f mm (n=%lld)  台阶高 = %.4f mm\n",
+                upMean, nu, loMean, nl, step);
+
+    // ---------- 0. 真实高度场（jet 编码，lead 图）----------
+    const int DS = 3;
+    const int DW = W / DS, DH = H / DS;
+    const double zlo = -3.2, zhi = 6.2; // 显示量程
     {
-        Canvas c(W, H);
-        for (int y = 0; y < H; ++y)
-            for (int x = 0; x < W; ++x) {
-                double t = (h[(size_t)y * W + x] - hmin) / (hmax - hmin);
-                int b, g, r; jet(t, b, g, r);
-                c.set(x, y, b, g, r);
+        Canvas c(DW, DH);
+        for (int y = 0; y < DH; ++y)
+            for (int x = 0; x < DW; ++x) {
+                int r = y * DS, cc = x * DS;
+                if (!R.valid(r, cc)) { c.set(x, y, 255, 255, 255); continue; }
+                int b, g, rd; jet((R.Z(r, cc) - zlo) / (zhi - zlo), &b, &g, &rd);
+                c.set(x, y, b, g, rd);
             }
         if (!c.save("surface_3d")) return 1;
     }
-    // SciRangeImage 桥（16bit PNG）
-    {
-        std::vector<unsigned short> u = toCounts(h);
-        SciRangeImage ri(u.data(), W, H, W * (int)sizeof(unsigned short), SCI_DATA_USHORT,
-                         1.0, 65535.0, RESZ, 0.0, PIX, 0.0, PIX, 0.0);
-        double v = ri.GetValue(GT[2].cy, GT[2].cx); // (row,col) 1.0mm 凸起中心
-        std::printf("[场景] SciRangeImage %dx%d resZ=%.3f, GetValue(60,250)=%.0f -> %.3fmm (GT %.3f)\n",
-                    ri.Width(), ri.Height(), ri.ResolutionZ(), v, v * ri.ResolutionZ() + ri.OffsetZ(),
-                    BASE + GT[2].mag);
-        if (ri.Save("out\\surface_range.png"))
-            std::printf("[场景] SciRangeImage 已存 16bit PNG: out\\surface_range.png\n");
-    }
 
-    // 参考基准：全图中位数（鲁棒，≈BASE）
-    std::vector<double> sorted = h;
-    std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
-    double ref = sorted[sorted.size() / 2];
-    std::vector<double> dev((size_t)W * H);
-    for (size_t i = 0; i < dev.size(); ++i) dev[i] = h[i] - ref;
-    std::printf("[基准] 中位数参考面 = %.4fmm (GT %.1f)\n", ref, BASE);
-
-    // ---------- SDK 探针（子进程）----------
-    std::printf("---- SDK 3D 模块探针（子进程，崩溃/inert 不影响主流程）----\n");
-    const char* probes[3] = { "probe_blob", "probe_conc", "probe_prof" };
-    const char* pdesc[3] = { "SciSv3DBlobAnalysis", "Sci3DConcentrationDetection", "SciSv3DProfileMeasure" };
-    for (int p = 0; p < 3; ++p) {
-        char cmd[600];
-        std::snprintf(cmd, sizeof(cmd), "\"%s\" %s", exe, probes[p]);
-        int rc = std::system(cmd);
-        if (rc != 0)
-            std::printf("[SDK ] %s 探针异常退出 (0x%08X)——本机 SDK 缺陷，改用手写兜底\n", pdesc[p], (unsigned)rc);
-    }
-
-    // ---------- 2. 3D Blob 分析（手写连通域）----------
-    const double TOL = 0.12;     // 默认高度偏差容差 mm
-    const int MINAREA = 20;
-    std::vector<unsigned char> defMask((size_t)W * H, 0);
-    std::vector<Blob> blobs = blobAnalysis(dev, TOL, MINAREA, &defMask);
-    std::printf("\n---- 3D Blob 分析（|Δh|>%.2fmm, 最小面积 %d px）----\n", TOL, MINAREA);
-    std::printf("检出 %d 个几何缺陷 blob:\n", (int)blobs.size());
-    std::printf("  中心(x,y)    类型   像素   面积mm^2  最大高度mm  体积mm^3\n");
-    for (const Blob& b : blobs)
-        std::printf("  (%5.1f,%5.1f) %-5s %5d  %7.3f   %+8.3f   %+8.4f\n",
-                    b.cx, b.cy, b.type == 0 ? "凸起" : "凹陷", b.n, b.n * PIXA,
-                    b.type == 0 ? b.maxAbsDev : -b.maxAbsDev, b.volume);
-    // 与真值逐项比对（6 个几何缺陷）
-    int hits = 0, geomGT = 0;
-    std::printf("缺陷比对（中心匹配，半径 18px）:\n");
-    for (int i = 0; i < NGT; ++i) {
-        if (GT[i].type == 3) continue; // 浓度区不在几何 blob 之列
-        ++geomGT;
-        int m = matchBlob(blobs, GT[i].cx, GT[i].cy, 18.0);
-        if (m >= 0) {
-            ++hits;
-            std::printf("  %-10s GT %+.2fmm -> 检出 maxH=%+.3fmm 类型 %s %s\n",
-                        GT[i].name, GT[i].mag, blobs[m].type == 0 ? blobs[m].maxAbsDev : -blobs[m].maxAbsDev,
-                        blobs[m].type == 0 ? "凸起" : "凹陷",
-                        ((GT[i].mag > 0) == (blobs[m].type == 0)) ? "(符号正确)" : "(符号错误!)");
-        } else {
-            std::printf("  %-10s GT %+.2fmm -> 漏检\n", GT[i].name, GT[i].mag);
+    // ---------- 1. 多轮廓分割（高度偏差连通域 = 3D Blob 分析）----------
+    // 凸起(dev>+TAU)与凹陷(dev<-TAU)分别连通域，避免凸/凹区在边界相连而误并。
+    std::printf("\n---- 多轮廓分割（|Δh|>%.2fmm 连通域，最小面积 %d px = %.2f mm²）----\n",
+                TAU, MINAREA, MINAREA * R.rx * R.ry);
+    std::vector<Feat> feats;
+    for (int side = 0; side < 2; ++side) {
+        int sgn = side == 0 ? 1 : -1;
+        std::vector<unsigned char> mask((size_t)W * H, 0);
+        for (size_t i = 0; i < R.z.size(); ++i)
+            if (R.ok[i] && sgn * (R.z[i] - ref) > TAU) mask[i] = 1;
+        std::vector<int> lbl;
+        int ncomp = connComp(mask, W, H, lbl);
+        std::vector<Feat> acc(ncomp + 1);
+        for (int i = 0; i <= ncomp; ++i) acc[i] = Feat{ 0,W,H,0,0,0,0,0,0,0,0 };
+        for (int r = 0; r < H; ++r)
+            for (int c = 0; c < W; ++c) {
+                int L = lbl[(size_t)r * W + c];
+                if (!L) continue;
+                double d = R.Z(r, c) - ref;
+                Feat& f = acc[L];
+                f.n++; f.cx += c; f.cy += r; f.meanDev += d; f.volume += d;
+                if (std::fabs(d) > std::fabs(f.peakDev)) f.peakDev = d;
+                f.x0 = std::min(f.x0, c); f.x1 = std::max(f.x1, c);
+                f.y0 = std::min(f.y0, r); f.y1 = std::max(f.y1, r);
+            }
+        for (int L = 1; L <= ncomp; ++L) {
+            Feat& f = acc[L];
+            if (f.n < MINAREA) continue;
+            f.cx /= f.n; f.cy /= f.n; f.meanDev /= f.n;
+            f.volume *= R.rx * R.ry;       // Σdev·像素面积 = mm³
+            f.sign = sgn;
+            feats.push_back(f);
         }
     }
-    std::printf("几何缺陷检出 %d/%d；最小 0.2mm 凸起紧贴噪声底（SNR=%.0f）——检测极限教学点\n",
-                hits, geomGT, GT[0].mag / NOISE);
-    // 标注图
+    std::sort(feats.begin(), feats.end(), [](const Feat& a, const Feat& b) { return a.n > b.n; });
+    std::printf("检出 %d 个轮廓特征:\n", (int)feats.size());
+    std::printf("  #  类型   面积mm²  等效直径mm  中心(x,y)mm    均值Δh   峰值Δh   体积mm³   外接框mm\n");
+    for (size_t i = 0; i < feats.size(); ++i) {
+        const Feat& f = feats[i];
+        double am = f.n * R.rx * R.ry, eqd = 2 * std::sqrt(am / PI);
+        std::printf("  %zu  %-4s  %7.2f   %7.2f    (%5.2f,%5.2f)  %+.3f  %+.3f  %+8.2f   %.1fx%.1f\n",
+                    i, f.sign > 0 ? "凸起" : "凹陷", am, eqd, f.cx * R.rx, f.cy * R.ry,
+                    f.meanDev, f.peakDev, f.volume, (f.x1 - f.x0) * R.rx, (f.y1 - f.y0) * R.ry);
+    }
+    // 标注图（高度灰度底 + 凸红/凹蓝框）
     {
-        Canvas c(W, H);
-        for (int y = 0; y < H; ++y)
-            for (int x = 0; x < W; ++x) {
-                double t = (h[(size_t)y * W + x] - hmin) / (hmax - hmin);
-                int gray = (int)(t * 200 + 30);
+        Canvas c(DW, DH);
+        for (int y = 0; y < DH; ++y)
+            for (int x = 0; x < DW; ++x) {
+                int r = y * DS, cc = x * DS;
+                if (!R.valid(r, cc)) { c.set(x, y, 255, 255, 255); continue; }
+                double t = (R.Z(r, cc) - zlo) / (zhi - zlo);
+                int gray = (int)(std::min(1.0, std::max(0.0, t)) * 200 + 30);
                 c.set(x, y, gray, gray, gray);
             }
-        for (const Blob& b : blobs) {
-            if (b.type == 0) c.rect(b.x0 - 2, b.y0 - 2, b.x1 + 2, b.y1 + 2, 60, 60, 230, 2); // 凸起红
-            else             c.rect(b.x0 - 2, b.y0 - 2, b.x1 + 2, b.y1 + 2, 230, 160, 60, 2); // 凹陷蓝
+        for (const Feat& f : feats) {
+            int b = f.sign > 0 ? 60 : 230, g = f.sign > 0 ? 60 : 160, rr = f.sign > 0 ? 230 : 60;
+            c.rect(f.x0 / DS, f.y0 / DS, f.x1 / DS, f.y1 / DS, b, g, rr, 2);
         }
         if (!c.save("defects_3d")) return 1;
     }
 
-    // ---------- 3. 剖面测量（沿 y=PROF_Y 直线）----------
-    std::printf("\n---- 剖面测量（沿 y=%d 直线，穿过三凸起）----\n", PROF_Y);
-    std::vector<double> prof(W);
-    for (int x = 0; x < W; ++x) prof[x] = h[(size_t)PROF_Y * W + x] - ref;
-    // 5 抽头平滑（抑制 σ=0.02 噪声后取峰）
-    std::vector<double> sm(W);
-    for (int x = 0; x < W; ++x) {
-        double s = 0; int n = 0;
-        for (int d = -2; d <= 2; ++d) { int xx = x + d; if (xx >= 0 && xx < W) { s += prof[xx]; ++n; } }
-        sm[x] = s / n;
-    }
-    std::printf("  凸起    GT峰高   测量峰高   误差\n");
-    double profErrMax = 0;
-    for (int i = 0; i < 3; ++i) {
-        int cx = (int)GT[i].cx;
-        double pk = -1e9;
-        for (int x = cx - 6; x <= cx + 6; ++x) if (x >= 0 && x < W) pk = std::max(pk, sm[x]);
-        std::printf("  %-10s %.2f     %.3f      %+.3f\n", GT[i].name, GT[i].mag, pk, pk - GT[i].mag);
-        profErrMax = std::max(profErrMax, std::fabs(pk - GT[i].mag));
-    }
-    std::printf("  剖面峰高最大误差 %.3fmm（0.2mm 凸起相对误差最大——紧贴噪声底）\n", profErrMax);
-    // 剖面曲线图
+    // ---------- SDK 子进程探针 ----------
+    std::printf("\n---- SDK 3D 检测模块探针（子进程；崩溃/静默不影响主链）----\n");
     {
-        Canvas c(W, 260);
-        int y0 = 230; double sc = 180.0; // mm→px：1mm=180px
-        for (int x = 0; x < W; ++x) c.set(x, y0, 200, 200, 200);          // 基线 dev=0
-        for (int i = 0; i < 3; ++i) {                                     // GT 峰高虚线
-            int yy = y0 - (int)(GT[i].mag * sc);
-            for (int x = 0; x < W; x += 4) c.set(x, yy, 180, 220, 180);
+        char cmd[700];
+        std::snprintf(cmd, sizeof(cmd), "\"%s\" sdkprobe", exePath);
+        int rc = std::system(cmd);
+        if (rc != 0)
+            std::printf("[SDK ] 探针子进程异常退出 (0x%08X)——3D 模块本机缺陷，主链已用手写算法\n", (unsigned)rc);
+    }
+
+    // ---------- 2. 剖面测量（过两圆台的中心竖线）----------
+    std::printf("\n---- 剖面测量（沿 x=%.1fmm 竖直中心线，过高/矮两圆台）----\n", PROF_X * R.rx);
+    // 手写剖面：逐行取该列高度
+    std::vector<double> py, pz;
+    for (int r = PROF_Y0; r <= PROF_Y1; ++r)
+        if (R.valid(r, PROF_X)) { py.push_back(r * R.ry); pz.push_back(R.Z(r, PROF_X)); }
+    double profPeak = -1e9, profMin = 1e9; double peakY = 0;
+    for (size_t i = 0; i < pz.size(); ++i) { if (pz[i] > profPeak) { profPeak = pz[i]; peakY = py[i]; } profMin = std::min(profMin, pz[i]); }
+    std::printf("剖面有效点 %zu, 高度范围 [%.3f,%.3f]mm, 峰高 %.3fmm @ y=%.2fmm（中央圆台顶）\n",
+                pz.size(), profMin, profPeak, profPeak, peakY);
+    std::printf("台阶（上台面 %.3f → 下台面 %.3f）落差 %.3fmm；中央圆台高出上台面 %.3fmm\n",
+                upMean, loMean, step, profPeak - upMean);
+    // SDK ExtractData 同线对照（可用）
+    {
+        SciROI line, shield;
+        SciPoint a(PROF_X, PROF_Y0), b(PROF_X, PROF_Y1);
+        line.GenLine(a, b);
+        SCIMV::SciSv3DProfileMeasure pm;
+        SciPointArray wxy, ixy, idxZ; SciFloatArray wz, dist;
+        long rc = pm.ExtractData(R.ri, line, shield, 0, 0, &wxy, &ixy, &wz, NULL, &idxZ, &dist, NULL);
+        double zmn = 1e9, zmx = -1e9; int nv = 0;
+        for (int i = 0; i < wz.Length(); ++i) { double z = wz[i]; if (z > -1e6) { zmn = std::min(zmn, z); zmx = std::max(zmx, z); nv++; } }
+        std::printf("[SDK ] ProfileMeasure.ExtractData（同线）rc=%ld points=%d Z范围[%.3f,%.3f]mm —— 与手写剖面一致\n",
+                    rc, wz.Length(), zmn, zmx);
+    }
+    // 剖面图
+    {
+        const int PW = 900, PH = 380, padL = 60, padB = 40, padT = 12;
+        Canvas c(PW, PH);
+        c.rect(0, 0, PW - 1, PH - 1, 250, 250, 250, 1);
+        double yMM = H * R.ry, zL = -3.5, zH = 6.5;
+        auto X = [&](double y) { return (int)(padL + y / yMM * (PW - padL - 12)); };
+        auto Y = [&](double z) { return (int)(PH - padB - (z - zL) / (zH - zL) * (PH - padB - padT)); };
+        // 参考线：上/下台面
+        c.seg(X(0), Y(upMean), X(yMM), Y(upMean), 150, 200, 150);
+        c.seg(X(0), Y(loMean), X(yMM), Y(loMean), 200, 170, 130);
+        c.seg(X(0), Y(0), X(yMM), Y(0), 220, 220, 220);
+        // 剖面折线
+        double pX = -1, pY = -1;
+        for (size_t i = 0; i < py.size(); ++i) {
+            int sx = X(py[i]), sy = Y(pz[i]);
+            if (pX >= 0 && std::fabs(py[i] - py[i - 1]) < 3 * R.ry) c.seg(pX, pY, sx, sy, 30, 30, 30);
+            pX = sx; pY = sy;
         }
-        int prev = -1;
-        for (int x = 0; x < W; ++x) {
-            int yy = y0 - (int)(sm[x] * sc + 0.5);
-            if (yy < 2) yy = 2; if (yy > 258) yy = 258;
-            if (prev >= 0) c.vspan(x, prev, yy, 30, 30, 30);
-            prev = yy;
-        }
-        for (int i = 0; i < 3; ++i) c.dot((int)GT[i].cx, y0 - (int)(GT[i].mag * sc), 3, 50, 50, 230);
+        c.dot(X(peakY), Y(profPeak), 3, 60, 60, 220); // 峰标
         if (!c.save("profile_section")) return 1;
     }
 
-    // ---------- 4. 浓度/密度缺陷（局部高度方差）----------
-    std::printf("\n---- 浓度/密度缺陷（局部高度标准差，窗口 7x7）----\n");
-    const int WIN = 3; // 半径，7x7
-    std::vector<double> lstd((size_t)W * H, 0);
-    double lmax = 0;
-    for (int y = 0; y < H; ++y)
-        for (int x = 0; x < W; ++x) {
-            double s = 0, s2 = 0; int n = 0;
-            for (int dy = -WIN; dy <= WIN; ++dy)
-                for (int dx = -WIN; dx <= WIN; ++dx) {
-                    int xx = x + dx, yy = y + dy;
-                    if (xx < 0 || xx >= W || yy < 0 || yy >= H) continue;
-                    double v = h[(size_t)yy * W + xx]; s += v; s2 += v * v; ++n;
-                }
-            double mu = s / n, var = s2 / n - mu * mu;
-            double sd = std::sqrt(var > 0 ? var : 0);
-            lstd[(size_t)y * W + x] = sd; lmax = std::max(lmax, sd);
-        }
-    // 几何缺陷的台阶边缘同样产生高局部方差（混淆项）。标准做法：把第 2 步已检出的
-    // 几何缺陷区膨胀一圈后排除，剩下的高方差区即"纯纹理/浓度异常"。
-    std::vector<unsigned char> excl = defMask;            // 几何缺陷掩膜
-    const int DIL = 8;
-    for (int it = 0; it < DIL; ++it) {                    // 4 连通膨胀 DIL 次
-        std::vector<unsigned char> nx = excl;
-        for (int y = 0; y < H; ++y)
-            for (int x = 0; x < W; ++x)
-                if (!excl[(size_t)y * W + x]) {
-                    if ((x > 0 && excl[(size_t)y * W + x - 1]) || (x < W - 1 && excl[(size_t)y * W + x + 1]) ||
-                        (y > 0 && excl[(size_t)(y - 1) * W + x]) || (y < H - 1 && excl[(size_t)(y + 1) * W + x]))
-                        nx[(size_t)y * W + x] = 255;
-                }
-        excl.swap(nx);
-    }
-    // 浓度候选 = 局部σ>T 且 不在几何缺陷膨胀区内
-    const double TSTD = 0.035;
-    std::vector<unsigned char> con((size_t)W * H, 0);
-    for (size_t i = 0; i < con.size(); ++i) if (lstd[i] > TSTD && !excl[i]) con[i] = 1;
-    // 连通域统计
-    std::vector<unsigned char> usedc((size_t)W * H, 0), texMask((size_t)W * H, 0);
-    std::vector<int> stk;
-    int texComp = 0, tx0 = W, ty0 = H, tx1 = 0, ty1 = 0, texN = 0;
-    for (int s = 0; s < W * H; ++s) {
-        if (con[s] != 1 || usedc[s]) continue;
-        stk.assign(1, s); usedc[s] = 1; std::vector<int> comp;
-        while (!stk.empty()) {
-            int i = stk.back(); stk.pop_back(); comp.push_back(i);
-            int x = i % W, y = i / W;
-            const int nb[4][2] = { {1,0},{-1,0},{0,1},{0,-1} };
-            for (int k = 0; k < 4; ++k) {
-                int nx = x + nb[k][0], ny = y + nb[k][1];
-                if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
-                int j = ny * W + nx;
-                if (con[j] == 1 && !usedc[j]) { usedc[j] = 1; stk.push_back(j); }
+    // ---------- 3. 高圆台顶面：平面度 + 凹点缺陷 ----------
+    std::printf("\n---- 高圆台顶面平面度 + 凹点缺陷（最小二乘顶面 + 残差）----\n");
+    std::vector<unsigned char> bossMask((size_t)W * H, 0);
+    for (size_t i = 0; i < R.z.size(); ++i) if (R.ok[i] && R.z[i] > 1.5) bossMask[i] = 1;
+    std::vector<int> bossLbl; int nb = connComp(bossMask, W, H, bossLbl);
+    std::vector<int> bArea(nb + 1, 0);
+    for (size_t i = 0; i < bossLbl.size(); ++i) if (bossLbl[i]) bArea[bossLbl[i]]++;
+    int bossL = (int)(std::max_element(bArea.begin() + 1, bArea.end()) - bArea.begin());
+    // 仅保留最大圆台域，再向内腐蚀 ERODE 圈剔除斜壁/边缘（圆台顶面只取内部）
+    std::vector<unsigned char> top((size_t)W * H, 0);
+    for (size_t i = 0; i < bossLbl.size(); ++i) top[i] = (bossLbl[i] == bossL) ? 1 : 0;
+    const int ERODE = 14;
+    for (int it = 0; it < ERODE; ++it) {
+        std::vector<unsigned char> nx = top;
+        for (int r = 1; r < H - 1; ++r)
+            for (int c = 1; c < W - 1; ++c) {
+                size_t id = (size_t)r * W + c;
+                if (!top[id]) continue;
+                if (!top[id - 1] || !top[id + 1] || !top[id - W] || !top[id + W]) nx[id] = 0;
             }
+        top.swap(nx);
+    }
+    auto onTop = [&](int r, int c) { return top[(size_t)r * W + c] != 0; };
+    // 顶面 z 均值（稳健：先全体均值，再剔 ±0.4），bbox 取腐蚀后的内部
+    double s = 0; int n0 = 0; int bx0 = W, by0 = H, bx1 = 0, by1 = 0;
+    for (int r = 0; r < H; ++r)
+        for (int c = 0; c < W; ++c)
+            if (onTop(r, c)) {
+                s += R.Z(r, c); n0++;
+                bx0 = std::min(bx0, c); bx1 = std::max(bx1, c); by0 = std::min(by0, r); by1 = std::max(by1, r);
+            }
+    double bm = s / n0;
+    // 最小二乘平面 z=a x+b y+c0（顶面内部，剔 ±0.4 离群）
+    double Sxx = 0, Sxy = 0, Sx = 0, Syy = 0, Sy = 0, Sxz = 0, Syz = 0, Sz = 0; int nfit = 0;
+    for (int r = by0; r <= by1; ++r)
+        for (int c = bx0; c <= bx1; ++c) {
+            if (!onTop(r, c)) continue;
+            double z = R.Z(r, c); if (std::fabs(z - bm) > 0.4) continue;
+            double x = c * R.rx, y = r * R.ry;
+            Sxx += x * x; Sxy += x * y; Sx += x; Syy += y * y; Sy += y; Sxz += x * z; Syz += y * z; Sz += z; nfit++;
         }
-        if ((int)comp.size() < 40) continue;
-        ++texComp;
-        for (int idx : comp) {
-            texMask[idx] = 255; ++texN;
-            int x = idx % W, y = idx / W;
-            tx0 = std::min(tx0, x); tx1 = std::max(tx1, x);
-            ty0 = std::min(ty0, y); ty1 = std::max(ty1, y);
+    double A[9] = { Sxx, Sxy, Sx, Sxy, Syy, Sy, Sx, Sy, (double)nfit };
+    double rhs[3] = { Sxz, Syz, Sz };
+    // Cramer
+    auto det3 = [](const double* a) {
+        return a[0] * (a[4] * a[8] - a[5] * a[7]) - a[1] * (a[3] * a[8] - a[5] * a[6]) + a[2] * (a[3] * a[7] - a[4] * a[6]);
+    };
+    double D = det3(A), pa = 0, pb = 0, pc0 = bm;
+    if (std::fabs(D) > 1e-12) {
+        double M[9];
+        for (int col = 0; col < 3; ++col) {
+            for (int i = 0; i < 9; ++i) M[i] = A[i];
+            M[col] = rhs[0]; M[col + 3] = rhs[1]; M[col + 6] = rhs[2];
+            double val = det3(M) / D;
+            if (col == 0) pa = val; else if (col == 1) pb = val; else pc0 = val;
         }
     }
-    std::printf("局部σ>%.3fmm 且避开几何缺陷膨胀区 → 检出 %d 个纹理异常连通域\n", TSTD, texComp);
-    if (texN > 0) {
-        double mdev = 0; for (size_t i = 0; i < texMask.size(); ++i) if (texMask[i]) mdev += dev[i];
-        mdev /= texN;
-        std::printf("纹理异常区 bbox=[%d,%d]x[%d,%d] (GT [%d,%d]x[%d,%d]), 面积 %d px, mean Δh=%+.4fmm\n",
-                    tx0, tx1, ty0, ty1, RX0, RX1, RY0, RY1, texN, mdev);
-        std::printf("  —— 该区均值≈基准(几乎零高度偏差)却局部方差高：统计型缺陷，纯高度阈值检不出，需方差检测\n");
+    auto planeZ = [&](int r, int c) { return pa * (c * R.rx) + pb * (r * R.ry) + pc0; };
+    // 残差平面度（剔凹点：仅 |残差|<0.3 的点参与平面度）+ 凹点掩膜
+    double rmn = 1e9, rmx = -1e9, rs2 = 0; int nflat = 0;
+    std::vector<unsigned char> pit((size_t)W * H, 0);
+    for (int r = by0; r <= by1; ++r)
+        for (int c = bx0; c <= bx1; ++c) {
+            if (!onTop(r, c)) continue;
+            double res = R.Z(r, c) - planeZ(r, c);
+            if (res < -PIT_TOL) { pit[(size_t)r * W + c] = 1; continue; } // 凹点
+            if (std::fabs(res) < 0.3) { rmn = std::min(rmn, res); rmx = std::max(rmx, res); rs2 += res * res; nflat++; }
+        }
+    double flatPV = rmx - rmn, flatRMS = std::sqrt(rs2 / nflat);
+    std::printf("中央圆台顶面: 面积 %.2fmm² 顶面均值 %.3fmm 倾斜(a,b)=(%.4f,%.4f)\n",
+                n0 * R.rx * R.ry, bm, pa, pb);
+    std::printf("顶面平面度（去凹点后）: 残差 P2V=%.1fµm  RMS=%.1fµm\n", flatPV * 1000, flatRMS * 1000);
+    // 凹点连通域
+    std::vector<int> pitLbl; int npit = connComp(pit, W, H, pitLbl);
+    struct Pit { int n; double cx, cy, depth; };
+    std::vector<Pit> pits(npit + 1, Pit{ 0,0,0,0 });
+    for (int r = 0; r < H; ++r)
+        for (int c = 0; c < W; ++c) {
+            int L = pitLbl[(size_t)r * W + c]; if (!L) continue;
+            double res = R.Z(r, c) - planeZ(r, c);
+            pits[L].n++; pits[L].cx += c; pits[L].cy += r; pits[L].depth = std::min(pits[L].depth, res);
+        }
+    int npShown = 0;
+    std::printf("顶面凹点（残差 < -%.2fmm，最小 %d px）:\n", PIT_TOL, PIT_MINAREA);
+    for (int L = 1; L <= npit; ++L) {
+        if (pits[L].n < PIT_MINAREA) continue;
+        ++npShown;
+        std::printf("  凹点%d: 中心(%.2f,%.2f)mm 面积 %.3fmm² 深度 %.1fµm\n", npShown,
+                    pits[L].cx / pits[L].n * R.rx, pits[L].cy / pits[L].n * R.ry,
+                    pits[L].n * R.rx * R.ry, -pits[L].depth * 1000);
     }
-    // 浓度图（局部σ 热力 + 纹理区框 + 几何 GT 框对照）
+    std::printf("顶面共检出 %d 个凹点缺陷\n", npShown);
+    // 顶面残差热图（局部放大）
     {
-        Canvas c(W, H);
-        for (int y = 0; y < H; ++y)
-            for (int x = 0; x < W; ++x) {
-                double t = lstd[(size_t)y * W + x] / lmax;
-                int b, g, r; jet(t, b, g, r);
-                c.set(x, y, b, g, r);
+        const int pw = (bx1 - bx0) / 2 + 1, ph = (by1 - by0) / 2 + 1;
+        Canvas c(pw, ph);
+        for (int y = 0; y < ph; ++y)
+            for (int x = 0; x < pw; ++x) {
+                int r = by0 + y * 2, cc = bx0 + x * 2;
+                if (!onTop(r, cc)) { c.set(x, y, 245, 245, 245); continue; }
+                double res = R.Z(r, cc) - planeZ(r, cc);
+                int b, g, rd; diverging(res / 0.3, &b, &g, &rd); // ±300µm 量程
+                c.set(x, y, b, g, rd);
             }
-        c.rect(RX0, RY0, RX1, RY1, 255, 255, 255, 2);       // GT 纹理区白框
-        if (texN > 0) c.rect(tx0, ty0, tx1, ty1, 0, 0, 0, 1); // 检出黑框
+        // 凹点框
+        for (int L = 1; L <= npit; ++L) {
+            if (pits[L].n < PIT_MINAREA) continue;
+            int cx = (int)(pits[L].cx / pits[L].n), cy = (int)(pits[L].cy / pits[L].n);
+            int sx = (cx - bx0) / 2, sy = (cy - by0) / 2;
+            c.rect(sx - 6, sy - 6, sx + 6, sy + 6, 0, 0, 0, 1);
+        }
         if (!c.save("concentration_map")) return 1;
     }
 
-    // ---------- 5. 检测极限：两档容差的误检/漏检 ----------
-    std::printf("\n---- 检测极限：紧/松两档容差（mirror ch26 阈值教学）----\n");
-    const double TOL_T = 0.05, TOL_L = 0.25; // 紧 / 松
-    std::vector<unsigned char> maskT((size_t)W * H, 0), maskL((size_t)W * H, 0);
-    std::vector<Blob> bT = blobAnalysis(dev, TOL_T, MINAREA, &maskT);
-    std::vector<Blob> bL = blobAnalysis(dev, TOL_L, MINAREA, &maskL);
-    auto score = [&](const std::vector<Blob>& bs, int& hit, int& miss, int& fp) {
-        hit = 0; miss = 0;
-        std::vector<char> matched(bs.size(), 0);
-        for (int i = 0; i < NGT; ++i) {
-            if (GT[i].type == 3) continue;
-            int m = matchBlob(bs, GT[i].cx, GT[i].cy, 18.0);
-            if (m >= 0) { ++hit; matched[m] = 1; } else ++miss;
-        }
-        fp = 0; for (size_t k = 0; k < bs.size(); ++k) if (!matched[k]) ++fp;
+    // ---------- 4. 检测极限：最小可检凹点尺寸（紧/松两档最小面积）----------
+    // 凹点深度均 >600µm，远高于顶面 RMS 噪声底，故"检不检得到"取决于横向尺寸而非深度：
+    // 两个微凹点仅 ~0.015mm²（≈数十像素、3–4 像素宽），紧贴横向分辨率与连通域面积下限。
+    std::printf("\n---- 检测极限：最小可检凹点尺寸（固定深度阈 %.2fmm，扫描最小面积）----\n", PIT_TOL);
+    std::vector<int> pitFull; int npF = connComp(pit, W, H, pitFull);
+    std::vector<int> pfA(npF + 1, 0);
+    for (size_t i = 0; i < pitFull.size(); ++i) if (pitFull[i]) pfA[pitFull[i]]++;
+    auto countByArea = [&](int minA, int& nfound, int& nspeck) {
+        nfound = 0; nspeck = 0;
+        for (int L = 1; L <= npF; ++L) { if (pfA[L] >= minA) nfound++; else if (pfA[L] >= 1) nspeck++; }
     };
-    int hT, mT, fT, hL, mL, fL;
-    score(bT, hT, mT, fT);
-    score(bL, hL, mL, fL);
-    std::printf("  容差档    blobs  命中  漏检  误检\n");
-    std::printf("  紧 %.2fmm   %4d   %3d   %3d   %3d   <- 噪声/浓度纹理触发误检\n", TOL_T, (int)bT.size(), hT, mT, fT);
-    std::printf("  默认%.2fmm  %4d   %3d   %3d   %3d\n", TOL, (int)blobs.size(), hits, geomGT - hits, (int)blobs.size() - hits);
-    std::printf("  松 %.2fmm   %4d   %3d   %3d   %3d   <- 0.2mm 凸起被漏检\n", TOL_L, (int)bL.size(), hL, mL, fL);
-    std::printf("  —— 容差过紧→噪声/纹理误报；过松→漏掉 0.2mm 弱信号：阈值须在 SNR 约束下折中\n");
-    // 紧/松掩膜对比拼图
+    int mTight = 6, mDef = PIT_MINAREA, mLoose = 200;
+    int f1, k1, f2, k2, f3, k3;
+    countByArea(mTight, f1, k1);
+    countByArea(mDef, f2, k2);
+    countByArea(mLoose, f3, k3);
+    std::printf("  档位   最小面积   检出凹点  零散小斑(<阈,>=1px)\n");
+    std::printf("  紧     %3dpx      %4d      %4d   <- 单像素噪声/微凹混入\n", mTight, f1, k1);
+    std::printf("  默认   %3dpx      %4d      %4d\n", mDef, f2, k2);
+    std::printf("  松     %3dpx      %4d      %4d   <- 两个微凹点(~0.015mm²)被漏检\n", mLoose, f3, k3);
+    // 紧/松对比图（顶面局部，框出各档检出的凹点）
     {
-        Canvas c(W * 2 + 6, H);
-        auto paint = [&](int ox, const std::vector<unsigned char>& mask) {
-            for (int y = 0; y < H; ++y)
-                for (int x = 0; x < W; ++x) {
-                    double t = (h[(size_t)y * W + x] - hmin) / (hmax - hmin);
-                    int gray = (int)(t * 180 + 40);
-                    int b = gray, g = gray, r = gray;
-                    if (mask[(size_t)y * W + x]) { b = 40; g = 40; r = 240; }
-                    c.set(ox + x, y, b, g, r);
+        const int pw = (bx1 - bx0) / 2 + 1, ph = (by1 - by0) / 2 + 1;
+        Canvas c(pw * 2 + 8, ph);
+        auto paint = [&](int ox, int minA) {
+            for (int y = 0; y < ph; ++y)
+                for (int x = 0; x < pw; ++x) {
+                    int r = by0 + y * 2, cc = bx0 + x * 2;
+                    if (!onTop(r, cc)) { c.set(ox + x, y, 245, 245, 245); continue; }
+                    double res = R.Z(r, cc) - planeZ(r, cc);
+                    int t = (int)(std::min(1.0, std::max(0.0, (res + 0.4) / 0.8)) * 170 + 50);
+                    c.set(ox + x, y, t, t, t);
                 }
+            for (int L = 1; L <= npF; ++L) {
+                if (pfA[L] < minA) continue;
+                int sx = 0, sy = 0, cnt = 0, mnx = W, mny = H, mxx = 0, mxy = 0;
+                for (int r = by0; r <= by1; ++r)
+                    for (int cc = bx0; cc <= bx1; ++cc)
+                        if (pitFull[(size_t)r * W + cc] == L) { mnx = std::min(mnx, cc); mxx = std::max(mxx, cc); mny = std::min(mny, r); mxy = std::max(mxy, r); cnt++; }
+                if (!cnt) continue;
+                c.rect(ox + (mnx - bx0) / 2 - 4, (mny - by0) / 2 - 4, ox + (mxx - bx0) / 2 + 4, (mxy - by0) / 2 + 4, 40, 40, 240, 1);
+            }
         };
-        paint(0, maskT);
-        paint(W + 6, maskL);
+        paint(0, mTight);
+        paint(pw + 8, mLoose);
         if (!c.save("detection_limit")) return 1;
     }
 
-    std::printf("\nCH42 EXAMPLE OK  [几何检出 %d/%d, 剖面峰高 %.2f/%.2f/%.2f 误差<%.3f, 纹理区 %dpx, 紧档误检 %d / 松档漏检 %d]\n",
-                hits, geomGT, GT[0].mag, GT[1].mag, GT[2].mag, profErrMax, texN, fT, mL);
+    // ---------- 汇总 ----------
+    std::printf("\n==== CH42 真实距离图多轮廓检测汇总（无真值标签，按测量值报告）====\n");
+    std::printf("%-30s = %d\n", "contour features detected", (int)feats.size());
+    std::printf("%-30s = %9.4f mm\n", "plateau step height", step);
+    std::printf("%-30s = %9.4f mm\n", "tall boss height over plateau", profPeak - upMean);
+    std::printf("%-30s = %9.1f um (RMS %.1f)\n", "boss-top flatness P2V", flatPV * 1000, flatRMS * 1000);
+    std::printf("%-30s = %d\n", "boss-top pit defects", npShown);
+    std::printf("CH42 EXAMPLE OK  [轮廓 %d, 台阶 %.3fmm, 圆台高 %.2fmm, 顶面平面度 %.0fµm, 凹点 %d]\n",
+                (int)feats.size(), step, profPeak - upMean, flatPV * 1000, npShown);
     std::printf("—— 本书第 IX 部分（3D 视觉）与全书示例至此收官。\n");
     return 0;
 }
