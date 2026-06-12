@@ -65,3 +65,5 @@ format:
     include-in-header:
       text: |
         \usepackage{ctex}
+        \usepackage{rotating}
+        \usepackage{booktabs}

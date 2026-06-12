@@ -62,3 +62,7 @@ format:
     toc: true
     toc-depth: 2
     keep-tex: false
+    include-in-header:
+      text: |
+        \usepackage{rotating}
+        \usepackage{booktabs}

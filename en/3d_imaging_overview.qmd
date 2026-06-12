@@ -48,6 +48,8 @@ Selection has four core dimensions. **Surface type**: diffuse, specular, or tran
 
 The six techniques compare as follows (the numbers are order-of-magnitude figures for typical industrial products; specific models vary):
 
+::: {.content-visible when-format="html"}
+
 | Dimension | Stereo vision | Structured light | Laser triangulation | Photometric stereo | PMD | Focus / confocal |
 |------|--------|--------|--------|--------|--------|--------|
 | Image quantity measured | Disparity | Phase | Line displacement | Shading → normal | Reflected phase → slope | Sharpness |
@@ -63,6 +65,39 @@ The six techniques compare as follows (the numbers are order-of-magnitude figure
 | Typical applications | Logistics volume, robot guidance | Solder paste / glue, full-surface appearance | Step height, burrs, weld seams | Scratches, embossed characters | Glass / car-paint surface shape | Roughness, microstructure |
 
 : Selection comparison of the six 3D imaging techniques {#tbl-3o-selection}
+
+:::
+
+::: {.content-visible when-format="pdf"}
+
+```{=latex}
+\centering
+\setlength{\tabcolsep}{3pt}
+\rotatebox{90}{%
+\parbox{\dimexpr\textheight-3cm\relax}{%
+\small\centering
+\begin{tabular}{p{2.8cm}p{2.8cm}p{2.8cm}p{3.2cm}p{2.8cm}p{2.5cm}p{2.8cm}}
+\toprule
+\textbf{Dimension} & \textbf{Stereo vision} & \textbf{Structured light} & \textbf{Laser triangulation} & \textbf{Photometric stereo} & \textbf{PMD} & \textbf{Focus / confocal} \\
+\midrule
+Image quantity & Disparity & Phase & Line displacement & Shading $\to$ normal & Reflected phase $\to$ slope & Sharpness \\[3pt]
+Active / passive & Passive & Active & Active & Active & Active & Active \\[3pt]
+Diffuse surface & Needs texture & Excellent & Excellent & Excellent & Not possible & Excellent \\[3pt]
+Specular surface & Not possible & Poor & Poor & Poor & \textbf{Specialty} & OK \\[3pt]
+Transparent surface & Not possible & Poor & Poor & Not possible & OK (surface) & Excellent (confocal) \\[3pt]
+Typical FOV & 0.1–10 m & 0.05–1 m & 0.01–1 m (wide) $\times$ scan length & Same as 2D FOV & 0.05–0.5 m & 0.1–5 mm \\[3pt]
+Height resolution & mm scale & 5--50 \textmu m & 1--20 \textmu m & Normal sensitivity / height diff. & Slope, \textmu rad scale & 0.01--1 \textmu m \\[3pt]
+Imaging pattern & Single frame & Multi-frame (fringe casts) & Line-by-line scan & Multi-frame (switch light) & Multi-frame (screen fringes) & Scan along Z \\[3pt]
+Moving workpiece & Yes & Hard & \textbf{Naturally suited} & Hard & Hard & No \\[3pt]
+Ambient-light immunity & Weak & Medium & Strong (narrowband filter) & Medium & Medium & Strong \\[3pt]
+Typical applications & Logistics volume, robot guidance & Solder paste / glue, full inspection & Step height, burrs, weld seams & Scratches, embossed chars & Glass / paint surface shape & Roughness, microstructure \\
+\bottomrule
+\end{tabular}%
+}%
+}
+```
+
+:::
 
 Let us walk a few typical scenarios through the table. **Phone middle-frame step height** (highly reflective metal, on the order of 0.01 mm, inline cycle time): the surface rules out stereo and structured light, leaving PMD and laser triangulation as candidates — the former measures slope and is keener on step-like jumps such as step height, while the latter, combined with shading and angle optimization, can often be made to work too, and the two frequently compete head-to-head in trials. **PCB solder-paste inspection** (diffuse paste, requiring area + height + volume, tight cycle time): structured light covers the whole board in a single area shot and is the mainstream choice for SPI equipment; scanning laser triangulation competes on equal footing in high-precision cases. **Battery electrode-foil burrs** (continuous web feed, burr height tens of microns): the workpiece itself is in motion, so line-by-line scanning laser triangulation is the natural answer. **Polished-metal scratches** (specular, micron-deep, judging depth rather than presence): PMD reads the slope jump and photometric stereo reads the normal jump, one of the two or a combination of them, while the other techniques have essentially no foothold.
 
