@@ -1,8 +1,10 @@
 #pragma warning(disable : 4828) // SDK 头文件为 GBK 编码，屏蔽 /utf-8 下的字符集警告
 #include "SciData.h"
 #include "SciSvCalibration.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <queue>
 #include <random>
 #include <vector>
 
@@ -82,6 +84,58 @@ static bool saveImg(std::vector<unsigned char>& buf, const char* name) {
     std::snprintf(path, sizeof(path), "..\\..\\figures\\camera_calibration\\%s.png", name);
     if (!img.SaveImage(path)) { std::printf("save %s failed\n", name); return false; }
     return true;
+}
+// 任意尺寸灰度图保存（用于真实标定板可视化）
+static bool saveGrayWH(std::vector<unsigned char>& buf, int w, int h, const char* name) {
+    SciImage img(buf.data(), w, h, w, 1, SCI_IMAGE_8U);
+    char path[512];
+    std::snprintf(path, sizeof(path), "..\\..\\figures\\camera_calibration\\%s.png", name);
+    if (!img.SaveImage(path)) { std::printf("save %s failed\n", name); return false; }
+    return true;
+}
+
+// ---------- 真实标定板：暗斑连通域质心（BFS，确定性） ----------
+struct Blob { double cx, cy; int area; };
+static std::vector<Blob> findDarkBlobs(const unsigned char* d, int w, int h, int step,
+                                       int thr, int minArea) {
+    std::vector<char> vis(w * h, 0);
+    std::vector<Blob> out;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            int idx = y * w + x;
+            if (vis[idx]) continue;
+            if (d[y * step + x] >= thr) { vis[idx] = 1; continue; }
+            std::queue<int> q; q.push(idx); vis[idx] = 1;
+            double sx = 0, sy = 0; int a = 0;
+            while (!q.empty()) {
+                int cur = q.front(); q.pop();
+                int cy = cur / w, cx = cur % w;
+                sx += cx; sy += cy; ++a;
+                const int dx[4] = { 1,-1,0,0 }, dy[4] = { 0,0,1,-1 };
+                for (int k = 0; k < 4; ++k) {
+                    int nx = cx + dx[k], ny = cy + dy[k];
+                    if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+                    int ni = ny * w + nx;
+                    if (vis[ni]) continue;
+                    vis[ni] = 1;
+                    if (d[ny * step + nx] < thr) q.push(ni);
+                }
+            }
+            if (a >= minArea) out.push_back({ sx / a, sy / a, a });
+        }
+    return out;
+}
+// 在灰度图上画十字标记（灰度值 mark，过白底显暗、过黑斑显亮，两域均可见）
+static void drawCross(std::vector<unsigned char>& buf, int w, int h, double cx, double cy,
+                      int half, int thick, unsigned char mark) {
+    int xi = (int)(cx + 0.5), yi = (int)(cy + 0.5);
+    for (int dxp = -half; dxp <= half; ++dxp)
+        for (int t = -thick; t <= thick; ++t) {
+            int x = xi + dxp, y = yi + t;
+            if (x >= 0 && x < w && y >= 0 && y < h) buf[y * w + x] = mark;
+            x = xi + t; y = yi + dxp;
+            if (x >= 0 && x < w && y >= 0 && y < h) buf[y * w + x] = mark;
+        }
 }
 // 理想网格图：亮底（230），每 40px 一条 3px 宽的深色（40）水平/垂直线
 static std::vector<unsigned char> makeGrid() {
@@ -375,6 +429,101 @@ int main() {
                         names[i], truth[i], rec[i], rec[i] - truth[i]);
         std::printf("  重投影 RMSE = %.4f px（提点噪声理论下限 %.4f px）\n",
                     rmsC, std::sqrt(2.0) * 0.1);
+    }
+
+    // ============ 第五部分：真实标定板的九点坐标标定（像素 -> 靶面网格） ============
+    // 样图来自 Smart3 1.9.2.2「九点标定+数据转换示例方案」的 CalibImage/0.bmp，
+    // 是一块 3x3 暗圆点靶。这里演示真实图像上的“像素 -> 世界坐标”坐标标定（手眼/九点路径）。
+    {
+        SciImage board9;
+        if (!board9.ReadImage("sample\\ninepoint.bmp")) {
+            std::printf("read sample\\ninepoint.bmp failed\n");
+            return 2;
+        }
+        int bw = board9.Width(), bh = board9.Height(), bstep = board9.Step();
+        std::printf("\n[真实] 九点标定板 %dx%d\n", bw, bh);
+        const unsigned char* bd = board9.ImageData();
+
+        // SDK 自动找点（圆点板）在这块稀疏 9 点靶上失败，记录返回码后改用手写质心
+        {
+            SCIMV::SciSvCalibration probe;
+            SciROI roi; // 默认 UNDEF = 整图
+            SciPointArray ic, oc;
+            long rcf = probe.FindImageCorners(board9, roi, /*gridType 圆点*/ 1,
+                                              /*spacing*/ 1.0, /*direction*/ false, &ic, &oc);
+            std::printf("[真实] FindImageCorners(圆点) rc=%ld nCorners=%d -> 改用质心提点\n",
+                        rcf, ic.Length());
+        }
+
+        auto blobs = findDarkBlobs(bd, bw, bh, bstep, /*thr*/ 128, /*minArea*/ 1500);
+        std::printf("[真实] 暗斑数(area>=1500)=%zu\n", blobs.size());
+        if ((int)blobs.size() < 9) { std::printf("提点不足\n"); return 1; }
+        std::sort(blobs.begin(), blobs.end(),
+                  [](const Blob& a, const Blob& b) { return a.area > b.area; });
+        blobs.resize(9);
+        std::sort(blobs.begin(), blobs.end(),
+                  [](const Blob& a, const Blob& b) { return a.cy < b.cy; });
+        for (int r = 0; r < 3; ++r)
+            std::sort(blobs.begin() + r * 3, blobs.begin() + r * 3 + 3,
+                      [](const Blob& a, const Blob& b) { return a.cx < b.cx; });
+
+        // 平均行/列间距（像素）
+        double colSp = ((blobs[2].cx - blobs[0].cx) + (blobs[5].cx - blobs[3].cx) +
+                        (blobs[8].cx - blobs[6].cx)) / 6.0;
+        double rowSp = ((blobs[6].cy - blobs[0].cy) + (blobs[7].cy - blobs[1].cy) +
+                        (blobs[8].cy - blobs[2].cy)) / 6.0;
+        std::printf("[真实] 9 点质心（像素）/ 平均格距 col=%.2f row=%.2f px\n", colSp, rowSp);
+        for (int i = 0; i < 9; ++i)
+            std::printf("  [%d] (%.3f, %.3f) area=%d\n", i, blobs[i].cx, blobs[i].cy, blobs[i].area);
+
+        // 世界坐标：与样例 calib_data.xml 一致的单位网格（格距=1 个世界单位）
+        double wx[9] = { -1, 0, 1, -1, 0, 1, -1, 0, 1 };
+        double wy[9] = {  1, 1, 1,  0, 0, 0, -1, -1, -1 };
+        SciPointArray imgPts, wldPts;
+        for (int i = 0; i < 9; ++i) {
+            SciPoint ip(blobs[i].cx, blobs[i].cy), wp(wx[i], wy[i]);
+            imgPts.Append(ip); wldPts.Append(wp);
+        }
+
+        SCIMV::SciSvCalibration calib9;
+        SciMatrix proj;
+        double sX = 0, sY = 0, rms9 = -1;
+        SciDoubleArray errX, errY, errDis;
+        rc = calib9.PointCalibrate(imgPts, wldPts, /*type 平面*/ 0, /*Installation*/ 0,
+                                   /*ChangXY*/ false, &proj, &sX, &sY, &rms9, &errX, &errY, &errDis);
+        std::printf("[真实] PointCalibrate rc=%ld\n", rc);
+        if (rc != 0) return 1;
+        printMatrix("nineCalibMatrix", proj);
+        double maxDis = 0;
+        for (int i = 0; i < errDis.Length(); ++i) {
+            double e; errDis.Select(i, &e); if (std::fabs(e) > maxDis) maxDis = std::fabs(e);
+        }
+        // 像素当量：世界单位残差 / 平均尺度（世界单位每像素）
+        double avgScale = 0.5 * (sX + sY);
+        std::printf("[真实] scaleX=%.7f scaleY=%.7f 世界单位/px（格距≈%.1f px/单位）\n",
+                    sX, sY, 1.0 / avgScale);
+        std::printf("[真实] 拟合 Rms=%.7f 世界单位 (≈%.4f px), 最大点偏差=%.7f 世界单位 (≈%.4f px)\n",
+                    rms9, rms9 / avgScale, maxDis, maxDis / avgScale);
+
+        // 与 SDK GUI 保存的标定解（calib_data.xml）逐项对照
+        std::printf("[真实] 对照 SDK GUI 解(calib_data.xml): 矩阵 a11=0.004233 a22=-0.004236 "
+                    "tx=-3.027629 ty=2.398271, Scale=(0.0042328,0.00423579), residual=0.0011992\n");
+
+        // 可视化：逐行紧排为 width 宽缓冲，画 9 个十字标记后裁剪到靶面区域
+        std::vector<unsigned char> packed((size_t)bw * bh);
+        for (int y = 0; y < bh; ++y)
+            for (int x = 0; x < bw; ++x) packed[(size_t)y * bw + x] = bd[(size_t)y * bstep + x];
+        for (int i = 0; i < 9; ++i)
+            drawCross(packed, bw, bh, blobs[i].cx, blobs[i].cy, /*half*/ 70, /*thick*/ 2,
+                      /*mark*/ 120);
+        // 裁剪掉左上角的滑块控件残留，聚焦 3x3 点阵
+        int cx0 = 330, cy0 = 175, cw = 780, chh = 780;
+        cw = std::min(cw, bw - cx0); chh = std::min(chh, bh - cy0);
+        std::vector<unsigned char> crop((size_t)cw * chh);
+        for (int y = 0; y < chh; ++y)
+            for (int x = 0; x < cw; ++x)
+                crop[(size_t)y * cw + x] = packed[(size_t)(y + cy0) * bw + (x + cx0)];
+        if (!saveGrayWH(crop, cw, chh, "ninepoint_board")) return 2;
     }
 
     std::printf("CH05 EXAMPLE OK\n");
