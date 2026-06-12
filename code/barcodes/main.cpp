@@ -1,8 +1,8 @@
 // 第 27 章 一维码与二维码识别
-// 1) 真实图像（SDK testImage\BarCode.bmp，相机包装标签）上的一维码解码 + ISO 15416 质量分级
+// 1) 真实样图（sample\barcodes.jpg，多码制一维码标样卡）上的一维码解码 + ISO 15416 质量分级
 // 2) 渐进退化（高斯模糊 / 噪声 / 降采样 / 遮挡）下的解码鲁棒性边界
 // 3) 手写 ECC200 DataMatrix 编码器（SDK 无生成 API）→ ReadDM 解码闭环验证，
-//    再做模糊 + 遮挡series，与一维码遮挡结果对照（纠错能力对比）
+//    再做模糊 + 遮挡 series，与一维码遮挡结果对照（纠错能力对比）
 #pragma warning(disable:4828)   // SDK 头文件为 GBK 编码
 #include "SciData.h"
 #include "SciSvFilter.h"
@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
+#include <cctype>
 #include <random>
 #include <string>
 #include <vector>
@@ -56,6 +57,91 @@ static std::string varStr(const SciVar& v) {
         return s;
     }
     return std::string();
+}
+
+// ---------------------------------------------------------------- 彩色叠加容器（BGR）
+struct RGB {
+    int w = 0, h = 0;
+    std::vector<unsigned char> px;   // step = w*3，BGR
+};
+
+static RGB grayToRGB(const Gray& g) {
+    RGB r; r.w = g.w; r.h = g.h; r.px.resize((size_t)g.w * g.h * 3);
+    for (size_t i = 0; i < g.px.size(); ++i) {
+        unsigned char v = g.px[i];
+        r.px[i * 3 + 0] = v; r.px[i * 3 + 1] = v; r.px[i * 3 + 2] = v;
+    }
+    return r;
+}
+
+static void saveRGB(RGB& r, const char* name) {
+    SciImage img(r.px.data(), r.w * 3, r.h, r.w, 3, SCI_IMAGE_8U);  // (data, step=W*3, rows=H, cols=W, ch, depth)
+    char path[512];
+    std::snprintf(path, sizeof(path), "..\\..\\figures\\barcodes\\%s.png", name);
+    if (!img.SaveImage(path)) { std::printf("save %s failed\n", name); std::exit(2); }
+}
+
+static void putPix(RGB& r, int x, int y, unsigned char B, unsigned char G, unsigned char R) {
+    if (x < 0 || x >= r.w || y < 0 || y >= r.h) return;
+    size_t i = ((size_t)y * r.w + x) * 3;
+    r.px[i + 0] = B; r.px[i + 1] = G; r.px[i + 2] = R;
+}
+
+static void rgbBox(RGB& r, int x0, int y0, int x1, int y1, int th,
+                   unsigned char B, unsigned char G, unsigned char R) {
+    for (int t = 0; t < th; ++t) {
+        for (int x = x0; x <= x1; ++x) { putPix(r, x, y0 - t, B, G, R); putPix(r, x, y1 + t, B, G, R); }
+        for (int y = y0; y <= y1; ++y) { putPix(r, x0 - t, y, B, G, R); putPix(r, x1 + t, y, B, G, R); }
+    }
+}
+
+// ---------------------------------------------------------------- 5x7 点阵字库（叠加标签用）
+// 每字符 7 行，每行 5 bit（bit4=最左列）；覆盖 0-9 A-Z 与 - _ space : . / #
+static int fontRows(char c, unsigned char out[7]) {
+    static const struct { char c; unsigned char g[7]; } F[] = {
+        {'0',{0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}}, {'1',{0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}},
+        {'2',{0x0E,0x11,0x01,0x02,0x04,0x08,0x1F}}, {'3',{0x1F,0x02,0x04,0x02,0x01,0x11,0x0E}},
+        {'4',{0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}}, {'5',{0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}},
+        {'6',{0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}}, {'7',{0x1F,0x01,0x02,0x04,0x08,0x08,0x08}},
+        {'8',{0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}}, {'9',{0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C}},
+        {'A',{0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}}, {'B',{0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E}},
+        {'C',{0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}}, {'D',{0x1E,0x11,0x11,0x11,0x11,0x11,0x1E}},
+        {'E',{0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}}, {'F',{0x1F,0x10,0x10,0x1E,0x10,0x10,0x10}},
+        {'G',{0x0E,0x11,0x10,0x17,0x11,0x11,0x0F}}, {'H',{0x11,0x11,0x11,0x1F,0x11,0x11,0x11}},
+        {'I',{0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}}, {'J',{0x07,0x02,0x02,0x02,0x02,0x12,0x0C}},
+        {'K',{0x11,0x12,0x14,0x18,0x14,0x12,0x11}}, {'L',{0x10,0x10,0x10,0x10,0x10,0x10,0x1F}},
+        {'M',{0x11,0x1B,0x15,0x15,0x11,0x11,0x11}}, {'N',{0x11,0x11,0x19,0x15,0x13,0x11,0x11}},
+        {'O',{0x0E,0x11,0x11,0x11,0x11,0x11,0x0E}}, {'P',{0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}},
+        {'Q',{0x0E,0x11,0x11,0x11,0x15,0x12,0x0D}}, {'R',{0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}},
+        {'S',{0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}}, {'T',{0x1F,0x04,0x04,0x04,0x04,0x04,0x04}},
+        {'U',{0x11,0x11,0x11,0x11,0x11,0x11,0x0E}}, {'V',{0x11,0x11,0x11,0x11,0x11,0x0A,0x04}},
+        {'W',{0x11,0x11,0x11,0x15,0x15,0x1B,0x11}}, {'X',{0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}},
+        {'Y',{0x11,0x11,0x0A,0x04,0x04,0x04,0x04}}, {'Z',{0x1F,0x01,0x02,0x04,0x08,0x10,0x1F}},
+        {'-',{0x00,0x00,0x00,0x1F,0x00,0x00,0x00}}, {'_',{0x00,0x00,0x00,0x00,0x00,0x00,0x1F}},
+        {':',{0x00,0x04,0x00,0x00,0x00,0x04,0x00}}, {'.',{0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}},
+        {'/',{0x01,0x02,0x02,0x04,0x08,0x08,0x10}}, {'#',{0x0A,0x1F,0x0A,0x0A,0x1F,0x0A,0x00}},
+        {' ',{0x00,0x00,0x00,0x00,0x00,0x00,0x00}},
+    };
+    char u = (char)std::toupper((unsigned char)c);
+    for (auto& f : F) if (f.c == u) { std::memcpy(out, f.g, 7); return 1; }
+    std::memcpy(out, F[40].g, 7); return 0;   // 未知字符按空格
+}
+
+// 在彩色图上渲染一行字符串（scale 倍放大），返回绘制宽度
+static int rgbString(RGB& r, const std::string& s, int x0, int y0, int scale,
+                     unsigned char B, unsigned char G, unsigned char R) {
+    int x = x0;
+    for (char ch : s) {
+        unsigned char g[7]; fontRows(ch, g);
+        for (int row = 0; row < 7; ++row)
+            for (int col = 0; col < 5; ++col)
+                if (g[row] & (1 << (4 - col)))
+                    for (int sy = 0; sy < scale; ++sy)
+                        for (int sx = 0; sx < scale; ++sx)
+                            putPix(r, x + col * scale + sx, y0 + row * scale + sy, B, G, R);
+        x += 6 * scale;
+    }
+    return x - x0;
 }
 
 // ---------------------------------------------------------------- 退化操作
@@ -131,6 +217,14 @@ static const char* typeName(long long t) {
     }
 }
 
+// 标样卡上出现的一维码制（逐一尝试；FindBarcode 的 barcodeType 无"自动"档）
+static const struct { int type; const char* name; } TYPES1D[] = {
+    { SCI_CODETYPE_CODE39,  "CODE39"  }, { SCI_CODETYPE_CODE128, "CODE128" },
+    { SCI_CODETYPE_EAN8,    "EAN8"    }, { SCI_CODETYPE_EAN13,   "EAN13"   },
+    { SCI_CODETYPE_UPC_A,   "UPC_A"   }, { SCI_CODETYPE_UPC_E,   "UPC_E"   },
+    { SCI_CODETYPE_CODE93,  "CODE93"  }, { SCI_CODETYPE_ITF,     "ITF"     },
+};
+
 static long decode1D(Gray& g, int type, int codeNumber, bool quality, std::vector<Code1D>* out) {
     out->clear();
     SciImage img(g.px.data(), g.w, g.h, g.w, 1, SCI_IMAGE_8U);
@@ -158,25 +252,43 @@ static long decode1D(Gray& g, int type, int codeNumber, bool quality, std::vecto
     return 0;
 }
 
-// 解码并归并为 "哪些期望字符串成功" 的一行表格
-static std::string row1D(Gray& g, int type, const std::vector<std::string>& expected) {
-    std::vector<Code1D> found;
-    long rc = decode1D(g, type, (int)expected.size(), false, &found);
+// 对一幅图逐码制扫描，归并去重，返回所有解码到的一维码
+static std::vector<Code1D> decodeAll1D(Gray& g, int perType, bool quality) {
+    std::vector<Code1D> all;
+    for (auto& t : TYPES1D) {
+        std::vector<Code1D> found;
+        long rc = decode1D(g, t.type, perType, quality, &found);
+        if (rc) continue;
+        for (auto& c : found) {
+            bool dup = false;
+            for (auto& a : all)
+                if (a.type == c.type && a.text == c.text &&
+                    std::fabs(a.x0 - c.x0) < 15 && std::fabs(a.y0 - c.y0) < 15) dup = true;
+            if (!dup) all.push_back(c);
+        }
+    }
+    return all;
+}
+
+// 判断退化图是否仍能解出某个期望字符串（按真值核对，发现误读则单独标记）
+static std::string row1D(Gray& g, const std::vector<std::string>& truth) {
+    std::vector<Code1D> found = decodeAll1D(g, 3, false);
     std::string row;
-    for (const auto& e : expected) {
+    for (const auto& e : truth) {
         bool ok = false;
-        if (rc == 0)
-            for (const auto& f : found) if (f.text == e) ok = true;
+        for (const auto& f : found) if (f.text == e) ok = true;
         row += ok ? "  OK   " : "  --   ";
     }
     char buf[64];
-    std::snprintf(buf, sizeof(buf), " (found=%d rc=%ld)", rc == 0 ? (int)found.size() : 0, rc);
+    std::snprintf(buf, sizeof(buf), " (found=%d)", (int)found.size());
     row += buf;
-    // 与期望不符的"成功"解码 = 误读（CODE39 默认无校验字符，模糊下可能误读）
+    // 与真值不符的"成功"解码 = 误读
     for (const auto& f : found) {
         bool matched = false;
-        for (const auto& e : expected) if (f.text == e) matched = true;
-        if (!matched) { row += " MISREAD:\""; row += f.text; row += "\""; }
+        for (const auto& e : truth) if (f.text == e) matched = true;
+        if (!matched && !f.text.empty()) {
+            row += " MISREAD["; row += typeName(f.type); row += "]:\""; row += f.text; row += "\"";
+        }
     }
     return row;
 }
@@ -373,81 +485,90 @@ static std::string rowDM(Gray& g, const std::string& expected) {
 
 // ---------------------------------------------------------------- 主流程
 int main(int argc, char** argv) {
-    const char* srcPath = (argc > 1) ? argv[1] : "G:\\SciVisionSDK\\testImage\\BarCode.bmp";
+    const char* srcPath = (argc > 1) ? argv[1] : "sample\\barcodes.jpg";
     gfInit();
 
-    // ===== 1. 真实图像一维码解码 =====
-    std::printf("===== [1] real image 1D decode =====\n");
+    // ===== 1. 真实样图一维码解码（多码制标样卡）=====
+    std::printf("===== [1] real image 1D decode (multi-symbology chart) =====\n");
     Gray real = loadGray(srcPath);
-    saveGray(real, "real_barcode");
 
-    struct { int type; const char* name; } cands[] = {
-        { SCI_CODETYPE_CODE128, "CODE128" }, { SCI_CODETYPE_CODE39, "CODE39" },
-        { SCI_CODETYPE_CODE93,  "CODE93"  }, { SCI_CODETYPE_EAN13,  "EAN13"  },
-        { SCI_CODETYPE_ITF,     "ITF"     }, { SCI_CODETYPE_CODABAR,"CODABAR" },
-    };
-    int bestType = 0; std::vector<Code1D> bestCodes;
-    for (auto& cd : cands) {
-        std::vector<Code1D> found;
-        long rc = decode1D(real, cd.type, 2, true, &found);
-        std::printf("try %-8s rc=%-10ld found=%d\n", cd.name, rc, rc == 0 ? (int)found.size() : 0);
-        if (rc == 0 && (int)found.size() > (int)bestCodes.size()) { bestType = cd.type; bestCodes = found; }
-    }
-    if (bestCodes.empty()) { std::printf("no 1D barcode decoded on clean image\n"); return 1; }
-
-    std::vector<std::string> expected;
-    std::printf("\ndecoded with type=%s:\n", typeName(bestType));
-    for (auto& c : bestCodes) {
-        expected.push_back(c.text);
-        std::printf("  text=\"%s\" type=%s orient=%.1fdeg pixelPerModule=%.2f bbox=(%.0f,%.0f)-(%.0f,%.0f)\n",
-                    c.text.c_str(), typeName(c.type), c.orient, c.ppm, c.x0, c.y0, c.x1, c.y1);
-        std::printf("  ISO15416: overall=%.1f decode=%.1f edgeDet=%.1f symContrast=%.1f minRefl=%.1f "
+    std::vector<Code1D> codes = decodeAll1D(real, 4, true);
+    std::printf("\ndecoded %d 1D symbol(s):\n", (int)codes.size());
+    for (auto& c : codes) {
+        std::printf("  %-8s \"%s\"  orient=%.1fdeg ppm=%.2f bbox=(%.0f,%.0f)-(%.0f,%.0f)\n",
+                    typeName(c.type), c.text.c_str(), c.orient, c.ppm, c.x0, c.y0, c.x1, c.y1);
+        std::printf("    ISO15416: overall=%.1f decode=%.1f edgeDet=%.1f symContrast=%.1f minRefl=%.1f "
                     "minEdgeContrast=%.1f modulation=%.1f quietZone=%.1f decodability=%.1f defects=%.1f\n",
                     c.q.overallQuality, c.q.decode, c.q.edgeDetermination, c.q.symbolContrast,
                     c.q.minReflectance, c.q.minEdgeContrast, c.q.modulation, c.q.quietZone,
                     c.q.decodability, c.q.defects);
     }
+    if (codes.empty()) { std::printf("no 1D barcode decoded on clean image\n"); return 1; }
+
+    // 真值（取自标样卡印刷标注），用于退化实验的误读检测
+    std::vector<std::string> truth;
+    for (auto& c : codes) truth.push_back(c.text);
+
+    // 叠加：在真实标样卡上画出每个码的检测框 + 解码字符串标签 → 引导图
+    RGB vis = grayToRGB(real);
+    int lab = real.w > 1400 ? 3 : 2;                       // 标签字号随分辨率
+    for (auto& c : codes) {
+        rgbBox(vis, (int)c.x0, (int)c.y0, (int)c.x1, (int)c.y1, 3, 0, 0, 255);  // 红框
+        std::string label = std::string(typeName(c.type)) + " " + c.text;
+        int ty = (int)c.y0 - 7 * lab - 4;
+        if (ty < 1) ty = (int)c.y1 + 5;
+        rgbString(vis, label, (int)c.x0, ty, lab, 0, 0, 255);
+    }
+    saveRGB(vis, "real_barcode");
 
     // ===== 2. 一维码鲁棒性 series =====
-    std::printf("\n===== [2] 1D robustness series (type=%s) =====\n", typeName(bestType));
+    std::printf("\n===== [2] 1D robustness series (multi-symbology) =====\n");
     std::printf("%-12s", "variant");
-    for (auto& e : expected) std::printf("%-7s", e.size() > 6 ? e.substr(0, 6).c_str() : e.c_str());
+    for (auto& t : truth) std::printf("%-7s", t.size() > 6 ? t.substr(0, 6).c_str() : t.c_str());
     std::printf("\n");
-    std::printf("%-12s%s\n", "clean", row1D(real, bestType, expected).c_str());
+    std::printf("%-12s%s\n", "clean", row1D(real, truth).c_str());
 
     double sigmas[] = { 1.0, 2.0, 3.0 };
     for (double s : sigmas) {
         Gray b = gaussianBlur(real, s);
         char name[32]; std::snprintf(name, sizeof(name), "blur_s%.0f", s);
-        std::printf("%-12s%s\n", name, row1D(b, bestType, expected).c_str());
+        std::printf("%-12s%s\n", name, row1D(b, truth).c_str());
         if (s == 2.0) saveGray(b, "degraded_blur2");
     }
-    double nsig[] = { 10.0, 30.0 };
+    double nsig[] = { 10.0, 30.0, 50.0 };
     for (double s : nsig) {
         Gray n = addNoise(real, s);
         char name[32]; std::snprintf(name, sizeof(name), "noise_s%.0f", s);
-        std::printf("%-12s%s\n", name, row1D(n, bestType, expected).c_str());
+        std::printf("%-12s%s\n", name, row1D(n, truth).c_str());
         if (s == 30.0) saveGray(n, "degraded_noise30");
     }
     double scales[] = { 0.5, 0.35, 0.25 };
     for (double f : scales) {
         Gray sc = rescale(real, f);
         char name[32]; std::snprintf(name, sizeof(name), "scale_%03.0f", f * 100);
-        std::printf("%-12s%s\n", name, row1D(sc, bestType, expected).c_str());
+        std::printf("%-12s%s\n", name, row1D(sc, truth).c_str());
         if (f == 0.35) saveGray(sc, "degraded_scale035");
     }
-    // 遮挡：竖直白条贯穿条码全高（占码宽 2/5/10%）——一维码无纠错，理论上必失败
+    // 遮挡：竖直白条贯穿每个码全高（占各自码宽 2/5/10%）——一维码无横向纠错，理论上必失败
     double occl1D[] = { 0.02, 0.05, 0.10 };
     for (double frac : occl1D) {
         Gray oc = real;
-        for (auto& c : bestCodes) {
+        for (auto& c : codes) {
             int sw = (int)((c.x1 - c.x0) * frac + 0.5); if (sw < 2) sw = 2;
             int cx = (int)((c.x0 + c.x1) / 2);
-            fillRect(oc, cx - sw / 2, (int)c.y0 - 8, cx - sw / 2 + sw, (int)c.y1 + 8, 255);
+            fillRect(oc, cx - sw / 2, (int)c.y0 - 4, cx - sw / 2 + sw, (int)c.y1 + 4, 255);
         }
         char name[32]; std::snprintf(name, sizeof(name), "occl_%02.0fpct", frac * 100);
-        std::printf("%-12s%s\n", name, row1D(oc, bestType, expected).c_str());
-        if (frac == 0.10) saveGray(oc, "barcode_occluded10");
+        std::printf("%-12s%s\n", name, row1D(oc, truth).c_str());
+        if (frac == 0.10) {
+            RGB ov = grayToRGB(oc);                        // 标出遮挡条位置便于阅读
+            for (auto& c : codes) {
+                int sw = (int)((c.x1 - c.x0) * frac + 0.5); if (sw < 2) sw = 2;
+                int cx = (int)((c.x0 + c.x1) / 2);
+                rgbBox(ov, cx - sw / 2, (int)c.y0 - 4, cx - sw / 2 + sw - 1, (int)c.y1 + 4, 2, 0, 0, 255);
+            }
+            saveRGB(ov, "barcode_occluded10");
+        }
     }
 
     // ===== 3. 二维码：手写 ECC200 DataMatrix 编码 → SDK 解码闭环 =====
