@@ -1,9 +1,11 @@
 // 第 21 章 几何测量：点线距离 / 线线夹角 / 平行度 / 圆度 / 直线度
-// 场景为解析亚像素渲染的"机加工件"：两条名义平行边（夹角真值 0.8°）、
-// 一个圆孔（r=45 圆心已知）、一个角点（左边缘与上边缘交点）。
-// 测量全部通过 SciSvGeometryMeasure 的 SDK 接口完成；
-// 圆度/直线度按 GD&T 定义（径向/法向偏差 max-min）由 FitLine/拟合圆的偏差数组计算，
-// 并与 SciSvGDTTools 的归一化指标（[0,1]）对照。
+// 真实样图：Smart3 1.9.2.2「几何关系示例方案」手机盖板玻璃（2592×1944 单通道灰度）。
+// 白色背景上一块竖置矩形盖板：外轮廓为暗色边框（bezel），四条直边 + 四个圆角；
+// 顶部边框内有一个圆形摄像头孔与一条听筒条形孔。盖板四角为真实倒圆角——
+// 角点只能作为两条拟合直边的"虚拟交点"求出，正是工业测量定义角点的标准做法。
+// 全部几何量通过 SciSvGeometryMeasure 测得；圆度/直线度/平行度按 GD&T 定义由
+// 拟合残差自算 max-min 公差带宽（px），并与 SciSvGDTTools 的归一化指标 [0,1] 对照。
+// 真实零件无解析真值：报告为实测值，不编造真值对比。
 #pragma warning(disable:4828) // SDK 头文件为 GBK 编码
 #include "SciData.h"
 #include "SciSvLineLocator.h"
@@ -13,70 +15,51 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <random>
 #include <vector>
 
-static const int W = 480, H = 360;
+static int W = 0, H = 0;            // 运行时由样图尺寸确定
 static const double PI = 3.14159265358979323846;
-// 真值几何：上边缘倾角 1.5°，下边缘倾角 2.3°（夹角差 0.8°），左边缘竖直 x=50
-static const double TH1 = 1.5 * PI / 180.0, TH2 = 2.3 * PI / 180.0;
-static const double TOP_Y0 = 80.0, BOT_Y0 = 290.0, LEFT_X = 50.0;
-static const double HX = 240.0, HY = 185.0, HR = 45.0;   // 圆孔真值
 
-static double yTop(double x) { return TOP_Y0 + std::tan(TH1) * x; }
-static double yBot(double x) { return BOT_Y0 + std::tan(TH2) * x; }
-
-// 解析亚像素渲染：有符号距离 d -> 覆盖率 clamp(d+0.5, 0, 1)（1px 反走样）
-static double cov(double d) { return d < -0.5 ? 0.0 : (d > 0.5 ? 1.0 : d + 0.5); }
-
-static std::vector<unsigned char> makeScene() {
-    std::vector<unsigned char> img(W * H);
-    for (int r = 0; r < H; ++r)
-        for (int c = 0; c < W; ++c) {
-            double x = (double)c, y = (double)r;
-            double plate = cov(y - yTop(x)) * cov(yBot(x) - y) * cov(x - LEFT_X);
-            double hole = cov(HR - std::hypot(x - HX, y - HY)); // 孔内露出亮背景
-            double v = 200.0 + (70.0 - 200.0) * plate * (1.0 - hole);
-            img[r * W + c] = (unsigned char)(v + 0.5);
+// ---- 画图辅助：对比描绘（亮处画黑、暗处画白，保证在亮背景/暗边框上都可见） ----
+static inline void stamp(std::vector<unsigned char>& b, int x, int y, int hw) {
+    for (int dy = -hw; dy <= hw; ++dy)
+        for (int dx = -hw; dx <= hw; ++dx) {
+            int xx = x + dx, yy = y + dy;
+            if (xx >= 0 && xx < W && yy >= 0 && yy < H)
+                b[yy * W + xx] = (b[yy * W + xx] > 128) ? 0 : 255;
         }
-    std::mt19937 rng(21);                       // 固定种子保证可复现
-    std::normal_distribution<double> noise(0.0, 4.0);
-    for (auto& p : img) {
-        int v = (int)(p + noise(rng) + 0.5);
-        p = (unsigned char)(v < 0 ? 0 : (v > 255 ? 255 : v));
-    }
-    return img;
 }
-
-// ---- 画图辅助（在 8U 灰度缓冲上） ----
-static void drawSeg(std::vector<unsigned char>& buf, int w, int h,
-                    double x0, double y0, double x1, double y1, unsigned char v) {
+static void drawSeg(std::vector<unsigned char>& b, double x0, double y0,
+                    double x1, double y1, int hw) {
     double dx = x1 - x0, dy = y1 - y0;
     int n = (int)std::ceil(std::max(std::fabs(dx), std::fabs(dy))) + 1;
     for (int i = 0; i <= n; ++i) {
         double t = (double)i / n;
-        int x = (int)(x0 + t * dx + 0.5), y = (int)(y0 + t * dy + 0.5);
-        if (x >= 0 && x < w && y >= 0 && y < h) buf[y * w + x] = v;
+        stamp(b, (int)(x0 + t * dx + 0.5), (int)(y0 + t * dy + 0.5), hw);
     }
 }
-static void drawCross(std::vector<unsigned char>& buf, int w, int h,
-                      double cx, double cy, int half, unsigned char v) {
-    drawSeg(buf, w, h, cx - half, cy, cx + half, cy, v);
-    drawSeg(buf, w, h, cx, cy - half, cx, cy + half, v);
+static void drawCross(std::vector<unsigned char>& b, double cx, double cy, int half, int hw) {
+    drawSeg(b, cx - half, cy, cx + half, cy, hw);
+    drawSeg(b, cx, cy - half, cx, cy + half, hw);
 }
-static void drawCircleOutline(std::vector<unsigned char>& buf, int w, int h,
-                              double cx, double cy, double r, unsigned char v) {
-    for (int i = 0; i < 1440; ++i) {
-        double a = i * PI / 720.0;
-        int x = (int)(cx + r * std::cos(a) + 0.5), y = (int)(cy + r * std::sin(a) + 0.5);
-        if (x >= 0 && x < w && y >= 0 && y < h) buf[y * w + x] = v;
+static void drawCircleOutline(std::vector<unsigned char>& b, double cx, double cy,
+                              double r, int hw) {
+    int steps = (int)(2 * PI * r) + 16;
+    for (int i = 0; i < steps; ++i) {
+        double a = i * 2 * PI / steps;
+        stamp(b, (int)(cx + r * std::cos(a) + 0.5), (int)(cy + r * std::sin(a) + 0.5), hw);
     }
 }
-// 沿拟合直线（两端点定义）按 x 范围画截线
-static void drawLineByX(std::vector<unsigned char>& buf, int w, int h,
-                        SciPoint& p1, SciPoint& p2, double xa, double xb, unsigned char v) {
+// 沿拟合直线（两端点定义）按参数 x 范围画一段
+static void drawLineByX(std::vector<unsigned char>& b, SciPoint& p1, SciPoint& p2,
+                        double xa, double xb, int hw) {
     double k = (p2.y - p1.y) / (p2.x - p1.x);
-    drawSeg(buf, w, h, xa, p1.y + k * (xa - p1.x), xb, p1.y + k * (xb - p1.x), v);
+    drawSeg(b, xa, p1.y + k * (xa - p1.x), xb, p1.y + k * (xb - p1.x), hw);
+}
+static void drawLineByY(std::vector<unsigned char>& b, SciPoint& p1, SciPoint& p2,
+                        double ya, double yb, int hw) {
+    double k = (p2.x - p1.x) / (p2.y - p1.y);
+    drawSeg(b, p1.x + k * (ya - p1.y), ya, p1.x + k * (yb - p1.y), yb, hw);
 }
 
 static bool saveImg(const std::vector<unsigned char>& base, int w, int h, const char* name) {
@@ -88,29 +71,26 @@ static bool saveImg(const std::vector<unsigned char>& base, int w, int h, const 
     return true;
 }
 
-// 边缘点提取 + LSQ 拟合（rejectRatio=1/rejectDist=20 保留全部点，距离数组用于直线度）
+// 边缘点提取 + LSQ 拟合（rejectRatio=1/rejectDist=20 保留全部点，距离数组留作参考）
 static bool locateAndFitLine(SciImage& src, SciROI& roi, int direction, int polarity,
                              int searchLineCount, bool vertical, const char* tag,
-                             SciPointArray* pts, SciOverlay* line, SciVarArray* dist) {
+                             SciPointArray* pts, SciOverlay* line, float* rmse) {
     SciRegion emptyRegion;
     SCIMV::SciSvLineLocator loc;
+    SciVarArray dist;
     long rc = loc.LinePointsLocator(src, roi, emptyRegion, /*strengthThresh*/25, direction,
         polarity, /*edgeWidth*/3, /*projectWidth*/5, /*edgeType 最佳*/2,
         searchLineCount, /*findPointType 一阶导*/1, pts);
     std::printf("[%s] LinePointsLocator rc=%ld pts=%d\n", tag, rc, pts->Length());
     if (rc != 0 || pts->Length() < 10) return false;
-    float rmse = 0;
     if (!vertical) {
-        rc = loc.FitLine(*pts, /*LSQ*/0, 1, 20, 0, 0, line, &rmse, dist);
+        rc = loc.FitLine(*pts, /*LSQ*/0, 1, 20, 0, 0, line, rmse, &dist);
     } else {
         // FitLine 对严格竖直点集返回垃圾线（见 CONVENTIONS）：交换 x/y 拟合后再换回端点
         SciPointArray swapped;
-        for (int i = 0; i < pts->Length(); ++i) {
-            SciPoint p((*pts)[i].y, (*pts)[i].x);
-            swapped.Append(p);
-        }
+        for (int i = 0; i < pts->Length(); ++i) { SciPoint p((*pts)[i].y, (*pts)[i].x); swapped.Append(p); }
         SciOverlay lineSwapped;
-        rc = loc.FitLine(swapped, 0, 1, 20, 0, 0, &lineSwapped, &rmse, dist);
+        rc = loc.FitLine(swapped, 0, 1, 20, 0, 0, &lineSwapped, rmse, &dist);
         if (rc == 0) {
             SciPoint a, b;
             if (!lineSwapped.GetLine(&a, &b)) { std::printf("[%s] GetLine failed\n", tag); return false; }
@@ -118,11 +98,25 @@ static bool locateAndFitLine(SciImage& src, SciROI& roi, int direction, int pola
             line->GenLine(a2, b2);
         }
     }
-    std::printf("[%s] FitLine LSQ rc=%ld RMSE=%.4f\n", tag, rc, rmse);
+    std::printf("[%s] FitLine LSQ rc=%ld all-pt RMSE=%.4f span~%d\n", tag, rc, *rmse, pts->Length());
     return rc == 0;
 }
 
-// 圆度（GD&T）：边缘点到拟合圆心的径向偏差 max-min；同时输出各点 (角度, 偏差) 供极坐标图
+// 各点到直线（两端点定义）的有符号法向偏差——直线度的"数学本体"
+static std::vector<double> devToLine(SciPointArray& pts, SciPoint& a, SciPoint& b) {
+    double dx = b.x - a.x, dy = b.y - a.y, n = std::hypot(dx, dy);
+    std::vector<double> dev(pts.Length());
+    for (int i = 0; i < pts.Length(); ++i)
+        dev[i] = ((pts[i].x - a.x) * dy - (pts[i].y - a.y) * dx) / n;
+    return dev;
+}
+static double rangeMaxMin(const std::vector<double>& d) {
+    double mn = 1e18, mx = -1e18;
+    for (double v : d) { mn = std::min(mn, v); mx = std::max(mx, v); }
+    return mx - mn;
+}
+
+// 圆度（GD&T）：边缘点到拟合圆心的径向偏差 max-min；同时输出 (角度, 偏差) 供极坐标图
 static double roundnessMaxMin(SciPointArray& pts, double cx, double cy, double r,
                               std::vector<double>* phi, std::vector<double>* dev) {
     double mn = 1e18, mx = -1e18;
@@ -135,74 +129,78 @@ static double roundnessMaxMin(SciPointArray& pts, double cx, double cy, double r
     }
     return mx - mn;
 }
-
-// 在极坐标图上画一圈偏差轮廓（偏差放大 MAG 倍叠加到名义半径 R0 上，闭合折线）
 static void drawPolarProfile(std::vector<unsigned char>& buf, int w, int h,
                              const std::vector<double>& phi, const std::vector<double>& dev,
                              double cx, double cy, double R0, double MAG, unsigned char v) {
     std::vector<int> idx(phi.size());
     for (size_t i = 0; i < idx.size(); ++i) idx[i] = (int)i;
     std::sort(idx.begin(), idx.end(), [&](int a, int b) { return phi[a] < phi[b]; });
+    auto put = [&](int x, int y) { if (x >= 0 && x < w && y >= 0 && y < h) buf[y * w + x] = v; };
+    auto seg = [&](double xa, double ya, double xb, double yb) {
+        double dx = xb - xa, dy = yb - ya; int n = (int)std::ceil(std::max(std::fabs(dx), std::fabs(dy))) + 1;
+        for (int i = 0; i <= n; ++i) { double t = (double)i / n; put((int)(xa + t * dx + 0.5), (int)(ya + t * dy + 0.5)); }
+    };
     for (size_t i = 0; i < idx.size(); ++i) {
         int a = idx[i], b = idx[(i + 1) % idx.size()];
         double ra = R0 + MAG * dev[a], rb = R0 + MAG * dev[b];
-        drawSeg(buf, w, h, cx + ra * std::cos(phi[a]), cy + ra * std::sin(phi[a]),
-                cx + rb * std::cos(phi[b]), cy + rb * std::sin(phi[b]), v);
+        seg(cx + ra * std::cos(phi[a]), cy + ra * std::sin(phi[a]),
+            cx + rb * std::cos(phi[b]), cy + rb * std::sin(phi[b]));
     }
 }
 
-// 各点到直线（两端点定义）的有符号法向偏差——直线度的"数学本体"
-static std::vector<double> devToLine(SciPointArray& pts, SciPoint& a, SciPoint& b) {
-    double dx = b.x - a.x, dy = b.y - a.y, n = std::hypot(dx, dy);
-    std::vector<double> dev(pts.Length());
-    for (int i = 0; i < pts.Length(); ++i)
-        dev[i] = ((pts[i].x - a.x) * dy - (pts[i].y - a.y) * dx) / n;
-    return dev;
-}
-
-// 直线度（GD&T）：法向偏差的 max-min
-static double straightnessMaxMin(const std::vector<double>& dev) {
-    double mn = 1e18, mx = -1e18;
-    for (double d : dev) { mn = std::min(mn, d); mx = std::max(mx, d); }
-    return mx - mn;
-}
-
 int main() {
-    auto buf = makeScene();
+    // --- 载入真实样图 ---
+    SciImage src;
+    if (!src.ReadImage("sample\\cover_glass.jpg")) { std::printf("ReadImage cover_glass.jpg failed\n"); return 1; }
+    W = src.Width(); H = src.Height();
+    int ch = src.Channels(), step = src.Step();
+    std::printf("Loaded cover_glass.jpg: %dx%d channels=%d step=%d\n", W, H, ch, step);
+    std::vector<unsigned char> buf(W * H);
+    const unsigned char* p = src.ImageData();
+    for (int r = 0; r < H; ++r)
+        for (int c = 0; c < W; ++c) {
+            const unsigned char* px = p + r * step + c * ch;
+            buf[r * W + c] = (ch >= 3) ? (unsigned char)(((int)px[0] + px[1] + px[2]) / 3) : px[0];
+        }
     if (!saveImg(buf, W, H, "scene")) return 2;
 
-    SciImage src(buf.data(), W, H, W, 1, SCI_IMAGE_8U);
     SCIMV::SciSvGeometryMeasure gm;
     SCIMV::SciSvGDTTools gdt;
 
-    // --- 1. 提取三条边 + 圆孔 ---
-    SciROI topROI, botROI, leftROI;
-    SciPoint topTL(60, 40), topBR(460, 130);   // 上边缘：从上向下扫，白->黑
-    SciPoint botTL(60, 250), botBR(460, 340);  // 下边缘：从上向下扫，黑->白
-    SciPoint leftTL(20, 110), leftBR(90, 260); // 左边缘（竖直）：从左向右扫，白->黑
+    // --- 1. 四条外轮廓直边 ---
+    // 暗色盖板置于白色背景：向边框内扫为白->黑（polarity 1），向外为黑->白（polarity 0）。
+    // ROI 避开四角圆角段，落在直边主体上。
+    SciROI topROI, botROI, leftROI, rightROI;
+    SciPoint topTL(1080, 70),  topBR(1750, 135);     // 顶边（短边，水平）
+    SciPoint botTL(1080, 1815), botBR(1750, 1905);   // 底边（短边，水平）
+    SciPoint leftTL(905, 420),  leftBR(1010, 1480);  // 左边（长边，竖直）
+    SciPoint rightTL(1795, 420), rightBR(1905, 1480);// 右边（长边，竖直）
     topROI.GenRect1(topTL, topBR);
     botROI.GenRect1(botTL, botBR);
     leftROI.GenRect1(leftTL, leftBR);
+    rightROI.GenRect1(rightTL, rightBR);
 
-    SciPointArray topPts, botPts, leftPts;
-    SciOverlay topLine, botLine, leftLine;
-    SciVarArray topDist, botDist, leftDist;
-    if (!locateAndFitLine(src, topROI, 0, 1, 60, false, "top", &topPts, &topLine, &topDist)) return 1;
-    if (!locateAndFitLine(src, botROI, 0, 0, 60, false, "bottom", &botPts, &botLine, &botDist)) return 1;
-    if (!locateAndFitLine(src, leftROI, 2, 1, 40, true, "left", &leftPts, &leftLine, &leftDist)) return 1;
+    SciPointArray topPts, botPts, leftPts, rightPts;
+    SciOverlay topLine, botLine, leftLine, rightLine;
+    float rmseTop = 0, rmseBot = 0, rmseLeft = 0, rmseRight = 0;
+    if (!locateAndFitLine(src, topROI,   0, 1, 60, false, "top",   &topPts,   &topLine,   &rmseTop))   return 1;
+    if (!locateAndFitLine(src, botROI,   0, 0, 60, false, "bottom",&botPts,   &botLine,   &rmseBot))   return 1;
+    if (!locateAndFitLine(src, leftROI,  2, 1, 90, true,  "left",  &leftPts,  &leftLine,  &rmseLeft))  return 1;
+    if (!locateAndFitLine(src, rightROI, 2, 0, 90, true,  "right", &rightPts, &rightLine, &rmseRight)) return 1;
 
+    // --- 2. 摄像头圆孔（顶部边框内，白孔暗框：由里到外为白->黑 polarity 1） ---
     SciROI circleROI;
-    SciPoint holeC(HX, HY);
-    circleROI.GenCircle(holeC, 65);            // expectRadius + radiusRange = 45 + 20
+    SciPoint holeApprox(1722, 166);
+    circleROI.GenCircle(holeApprox, 56);
     SCIMV::SciSvEllipseLocator circleLoc;
     SciOverlay circleShape;
     SciPointArray circlePts, circleEffect, circleReject; // 四个输出都必须传实体（SDK 缺陷）
     SciRegion emptyRegion;
     long rc = circleLoc.EllipseLocator(src, circleROI, emptyRegion, /*isEllipse*/false,
-        /*strengthThresh*/25, /*direction*/0, /*polarity*/2,
+        /*strengthThresh*/25, /*direction 由里到外*/0, /*polarity 白->黑*/1,
         /*edgeWidth*/3, /*projectWidth*/5, /*edgeType*/2, /*fitMethod LSQ*/0,
-        /*searchLineCount*/48, /*rejectRatio*/1, /*rejectDist*/20,
-        /*expectRadius*/(float)HR, /*radiusRange*/20.0f,
+        /*searchLineCount*/48, /*rejectRatio*/10, /*rejectDist*/5,
+        /*expectRadius*/33.0f, /*radiusRange*/16.0f,
         &circleShape, &circlePts, &circleEffect, &circleReject);
     std::printf("[hole] EllipseLocator rc=%ld pts=%d effect=%d reject=%d\n",
                 rc, circlePts.Length(), circleEffect.Length(), circleReject.Length());
@@ -211,212 +209,148 @@ int main() {
     if (!circleShape.GetCircle(&cFit, &rFit)) { std::printf("GetCircle failed\n"); return 1; }
     std::printf("[hole] fitted center=(%.3f, %.3f) r=%.3f\n", cFit.x, cFit.y, rFit);
 
-    SciPoint t1, t2, b1, b2, l1, l2;
-    if (!topLine.GetLine(&t1, &t2) || !botLine.GetLine(&b1, &b2) || !leftLine.GetLine(&l1, &l2)) {
+    SciPoint t1, t2, b1, b2, l1, l2, r1, r2;
+    if (!topLine.GetLine(&t1, &t2) || !botLine.GetLine(&b1, &b2) ||
+        !leftLine.GetLine(&l1, &l2) || !rightLine.GetLine(&r1, &r2)) {
         std::printf("GetLine failed\n"); return 1;
     }
 
-    // --- 2. SDK 几何测量 ---
-    // 2a. 线线夹角（mode=1：直线间夹角 [0,90]），真值 0.8°
-    double angleMeas = 0;
-    rc = gm.IncludedAngle(t1, t2, b1, b2, /*mode 直线夹角*/1, &angleMeas);
-    std::printf("IncludedAngle rc=%ld angle=%.4f deg\n", rc, angleMeas);
-    if (rc != 0) return 1;
-    const double angleGT = 2.3 - 1.5;
+    // --- 3. SDK 几何测量 ---
+    // 3a. 线线夹角（mode=1：直线间夹角 [0,90]）
+    double angTopBot = 0, angLeftRight = 0, angTopLeft = 0, angTopRight = 0;
+    rc = gm.IncludedAngle(t1, t2, b1, b2, 1, &angTopBot);   if (rc) return 1;
+    rc = gm.IncludedAngle(l1, l2, r1, r2, 1, &angLeftRight); if (rc) return 1;
+    rc = gm.IncludedAngle(t1, t2, l1, l2, 1, &angTopLeft);   if (rc) return 1;
+    rc = gm.IncludedAngle(t1, t2, r1, r2, 1, &angTopRight);  if (rc) return 1;
+    std::printf("angle top|bottom=%.4f  left|right=%.4f  top^left=%.4f  top^right=%.4f\n",
+                angTopBot, angLeftRight, angTopLeft, angTopRight);
 
-    // 2b. 孔心到上边缘的点线距离
-    double holeDistMeas = 0;
-    rc = gm.PointToLineDistance(cFit, t1, t2, &holeDistMeas);
-    std::printf("PointToLineDistance(hole->top) rc=%ld d=%.4f\n", rc, holeDistMeas);
-    if (rc != 0) return 1;
-    const double holeDistGT = (HY - yTop(HX)) * std::cos(TH1); // 垂直距离 = y 向差 × cosθ
+    // 3b. 角点 = 顶边 ∩ 左边（盖板为真实倒圆角，角点只能作虚拟交点）
+    SciPoint cornerTL;
+    rc = gm.LinesIntersection(t1, t2, /*lineType 直线*/0, l1, l2, 0, /*parallelThresh*/7, &cornerTL);
+    std::printf("corner(top^left) rc=%ld = (%.3f, %.3f)\n", rc, cornerTL.x, cornerTL.y);
+    if (rc) return 1;
 
-    // 2c. 角点 = 上边缘与左边缘的交点（SDK LinesIntersection），真值 (50, yTop(50))
-    SciPoint cornerMeas;
-    rc = gm.LinesIntersection(t1, t2, /*lineType 直线*/0, l1, l2, 0, /*parallelThresh*/7, &cornerMeas);
-    std::printf("LinesIntersection rc=%ld corner=(%.3f, %.3f)\n", rc, cornerMeas.x, cornerMeas.y);
-    if (rc != 0) return 1;
-    const double cornerGTx = LEFT_X, cornerGTy = yTop(LEFT_X);
+    // 3c. 摄像头孔心到顶边 / 右边的点线距离（真实装配间隙）
+    double hole2top = 0, hole2right = 0, corner2hole = 0;
+    rc = gm.PointToLineDistance(cFit, t1, t2, &hole2top);   if (rc) return 1;
+    rc = gm.PointToLineDistance(cFit, r1, r2, &hole2right); if (rc) return 1;
+    rc = gm.PointToPointDistance(cornerTL, cFit, &corner2hole); if (rc) return 1;
+    std::printf("hole->top=%.4f  hole->right=%.4f  corner->hole=%.4f\n",
+                hole2top, hole2right, corner2hole);
 
-    // 2d. 角点到下边缘的点线距离
-    double cornerDistMeas = 0;
-    rc = gm.PointToLineDistance(cornerMeas, b1, b2, &cornerDistMeas);
-    std::printf("PointToLineDistance(corner->bottom) rc=%ld d=%.4f\n", rc, cornerDistMeas);
-    if (rc != 0) return 1;
-    const double cornerDistGT = (yBot(cornerGTx) - cornerGTy) * std::cos(TH2);
+    // 3d. 盖板宽/高（点集到对边直线距离的均值）+ 平行度（max-min 带宽）
+    double wMin = 0, wMax = 0, hMin = 0, hMax = 0;
+    SciPoint pn, pf;
+    rc = gm.PointsToLineDistance(rightPts, l1, l2, &wMin, &wMax, &pn, &pf); if (rc) return 1; // 左|右
+    rc = gm.PointsToLineDistance(botPts,   t1, t2, &hMin, &hMax, &pn, &pf); if (rc) return 1; // 顶|底
+    const double panelW = 0.5 * (wMin + wMax), parLR = wMax - wMin;
+    const double panelH = 0.5 * (hMin + hMax), parTB = hMax - hMin;
+    std::printf("panelW=%.3f (par L|R=%.4f)  panelH=%.3f (par T|B=%.4f)\n",
+                panelW, parLR, panelH, parTB);
 
-    // 2e. 角点到孔心的点点距离
-    double cornerHoleMeas = 0;
-    rc = gm.PointToPointDistance(cornerMeas, cFit, &cornerHoleMeas);
-    std::printf("PointToPointDistance(corner->hole) rc=%ld d=%.4f\n", rc, cornerHoleMeas);
-    if (rc != 0) return 1;
-    const double cornerHoleGT = std::hypot(HX - cornerGTx, HY - cornerGTy);
+    // --- 4. 圆度：摄像头孔缘真实径向偏差 max-min（无人为缺陷） ---
+    std::vector<double> phiH, devH;
+    const double roundHole = roundnessMaxMin(circlePts, cFit.x, cFit.y, rFit, &phiH, &devH);
+    std::printf("roundness(hole) max-min=%.4f px  (N=%d, r=%.3f)\n", roundHole, circlePts.Length(), rFit);
 
-    // 2f. 平行度：以上边缘为基准，下边缘各点到基准线距离的 max-min（GD&T 平行度公差带宽）
-    double parMin = 0, parMax = 0;
-    SciPoint parNear, parFar;
-    rc = gm.PointsToLineDistance(botPts, t1, t2, &parMin, &parMax, &parNear, &parFar);
-    std::printf("PointsToLineDistance(bottom->top) rc=%ld min=%.4f max=%.4f\n", rc, parMin, parMax);
-    if (rc != 0) return 1;
-    const double parMeas = parMax - parMin;
-    double bxMin = 1e18, bxMax = -1e18; // 真值随被测点 x 跨度而定，用实测跨度计算
-    for (int i = 0; i < botPts.Length(); ++i) {
-        bxMin = std::min(bxMin, botPts[i].x); bxMax = std::max(bxMax, botPts[i].x);
-    }
-    const double parGT = (std::tan(TH2) - std::tan(TH1)) * (bxMax - bxMin) * std::cos(TH1);
+    // --- 5. 直线度：左、右两条长边的真实法向偏差 max-min（无人为缺陷） ---
+    const std::vector<double> devLeft  = devToLine(leftPts,  l1, l2);
+    const std::vector<double> devRight = devToLine(rightPts, r1, r2);
+    const double straightLeft  = rangeMaxMin(devLeft);
+    const double straightRight = rangeMaxMin(devRight);
+    std::printf("straightness left=%.4f px (N=%d, span~%.0f)  right=%.4f px (N=%d)\n",
+                straightLeft, leftPts.Length(),
+                std::hypot(l2.x - l1.x, l2.y - l1.y), straightRight, rightPts.Length());
 
-    // --- 3. 圆度：径向偏差 max-min；再加人工平面缺陷（10% 弧段内推 3px）重测 ---
-    std::vector<double> phiClean, devClean;
-    const double roundClean = roundnessMaxMin(circlePts, cFit.x, cFit.y, rFit, &phiClean, &devClean);
+    // --- 6. SciSvGDTTools 归一化指标 [0,1] 对照 ---
+    double gdtRound = 0, gdtStrL = 0, gdtStrR = 0;
+    rc = gdt.Roundness(circlePts, SCI_ROUNDNESS_FITTING_CIRCLE_ERROR, &gdtRound); if (rc) return 1;
+    rc = gdt.Straightness(leftPts, /*最小二乘*/0, &gdtStrL); if (rc) return 1;
+    rc = gdt.Straightness(rightPts, 0, &gdtStrR); if (rc) return 1;
+    std::printf("GDT Roundness=%.6f  Straightness(left)=%.6f  Straightness(right)=%.6f\n",
+                gdtRound, gdtStrL, gdtStrR);
 
-    const int nFlat = (circlePts.Length() + 5) / 10; // 10% 的边缘点
-    SciPointArray defectPts;
-    for (int i = 0; i < circlePts.Length(); ++i) {
-        SciPoint p(circlePts[i].x, circlePts[i].y);
-        if (i < nFlat) { // 连续弧段沿径向内推 3px（模拟孔沿压伤/平面缺陷）
-            double dx = p.x - cFit.x, dy = p.y - cFit.y, d = std::hypot(dx, dy);
-            p.x -= 3.0 * dx / d; p.y -= 3.0 * dy / d;
-        }
-        defectPts.Append(p);
-    }
-    SciOverlay defectCircle;
-    double defectRMS = 0;
-    rc = gm.LeastSquareCircleFit(defectPts, /*iterations*/1, /*resLimit*/1000.0, &defectCircle, &defectRMS);
-    std::printf("LeastSquareCircleFit(defect) rc=%ld rms=%.4f\n", rc, defectRMS);
-    if (rc != 0) return 1;
-    SciPoint cDef; double rDef = 0;
-    if (!defectCircle.GetCircle(&cDef, &rDef)) { std::printf("GetCircle(defect) failed\n"); return 1; }
-    std::vector<double> phiDef, devDef;
-    const double roundDefect = roundnessMaxMin(defectPts, cDef.x, cDef.y, rDef, &phiDef, &devDef);
-
-    // SciSvGDTTools 的归一化圆度（[0,1]，越接近 1 越圆）作对照
-    double gdtRoundClean = 0, gdtRoundDefect = 0;
-    rc = gdt.Roundness(circlePts, SCI_ROUNDNESS_FITTING_CIRCLE_ERROR, &gdtRoundClean);
-    std::printf("GDT Roundness(clean) rc=%ld v=%.4f\n", rc, gdtRoundClean);
-    if (rc != 0) return 1;
-    rc = gdt.Roundness(defectPts, SCI_ROUNDNESS_FITTING_CIRCLE_ERROR, &gdtRoundDefect);
-    std::printf("GDT Roundness(defect) rc=%ld v=%.4f\n", rc, gdtRoundDefect);
-    if (rc != 0) return 1;
-
-    // --- 4. 直线度：上边缘干净 vs 加 2px 凸起 ---
-    // FitLine 的 dstPtPositionArr 与按端点重算的法向偏差不完全一致（语义不透明），
-    // 直线度统一用拟合线端点手工重算（devToLine），dstPtPositionArr 仅作参考打印
-    const std::vector<double> devClean2 = devToLine(topPts, t1, t2);
-    const double straightClean = straightnessMaxMin(devClean2);
-    SciPointArray bumpPts;
-    int nBump = 0;
-    for (int i = 0; i < topPts.Length(); ++i) {
-        SciPoint p(topPts[i].x, topPts[i].y);
-        if (p.x >= 220 && p.x <= 280) { p.y += 2.0; ++nBump; } // 法向≈y 向的 2px 凸起
-        bumpPts.Append(p);
-    }
-    std::printf("bump points: %d of %d\n", nBump, topPts.Length());
-    SCIMV::SciSvLineLocator refit;
-    SciOverlay bumpLine;
-    float bumpRMSE = 0;
-    SciVarArray bumpDist;
-    rc = refit.FitLine(bumpPts, 0, 1, 20, 0, 0, &bumpLine, &bumpRMSE, &bumpDist);
-    std::printf("FitLine(bump) rc=%ld\n", rc);
-    if (rc != 0) return 1;
-    SciPoint bp1, bp2;
-    if (!bumpLine.GetLine(&bp1, &bp2)) { std::printf("GetLine(bump) failed\n"); return 1; }
-    const std::vector<double> devBump2 = devToLine(bumpPts, bp1, bp2);
-    const double straightBump = straightnessMaxMin(devBump2);
-    {   // 参考：dstPtPositionArr 给出的 max-min（与手工重算可能有差异）
-        double mn = 1e18, mx = -1e18;
-        for (int i = 0; i < bumpDist.Length(); ++i) {
-            mn = std::min(mn, bumpDist[i].D()); mx = std::max(mx, bumpDist[i].D());
-        }
-        std::printf("bump straightness: manual=%.4f dstPtPositionArr=%.4f\n", straightBump, mx - mn);
-    }
-
-    double gdtStraightClean = 0, gdtStraightBump = 0;
-    rc = gdt.Straightness(topPts, /*最小二乘*/0, &gdtStraightClean);
-    std::printf("GDT Straightness(clean) rc=%ld v=%.4f\n", rc, gdtStraightClean);
-    if (rc != 0) return 1;
-    rc = gdt.Straightness(bumpPts, 0, &gdtStraightBump);
-    std::printf("GDT Straightness(bump) rc=%ld v=%.4f\n", rc, gdtStraightBump);
-    if (rc != 0) return 1;
-
-    // --- 5. 图：测量叠加图 ---
+    // --- 7. 图：测量叠加（全图 + 四边直线 + 圆 + 角点 + 距离垂足） ---
     {
         std::vector<unsigned char> ov(buf);
-        drawLineByX(ov, W, H, t1, t2, 30, 470, 255);
-        drawLineByX(ov, W, H, b1, b2, 30, 470, 255);
-        {   // 左边缘拟合线：从角点沿拟合方向向下画
-            double dx = l2.x - l1.x, dy = l2.y - l1.y, n = std::hypot(dx, dy);
-            double sgn = dy >= 0 ? 1.0 : -1.0; // 统一向 y 增方向延伸
-            drawSeg(ov, W, H, cornerMeas.x, cornerMeas.y,
-                    cornerMeas.x + sgn * dx / n * 215.0, cornerMeas.y + sgn * dy / n * 215.0, 255);
-        }
-        drawCircleOutline(ov, W, H, cFit.x, cFit.y, rFit, 255);
-        drawCross(ov, W, H, cFit.x, cFit.y, 5, 255);
-        drawCross(ov, W, H, cornerMeas.x, cornerMeas.y, 5, 0);
-        SciPoint foot;
-        rc = gm.PerpendicularProjection(cFit, t1, t2, &foot);        // 孔心->上边缘垂足
-        if (rc != 0) { std::printf("PerpendicularProjection rc=%ld\n", rc); return 1; }
-        drawSeg(ov, W, H, cFit.x, cFit.y, foot.x, foot.y, 0);
-        SciPoint foot2;
-        rc = gm.PerpendicularProjection(cornerMeas, b1, b2, &foot2); // 角点->下边缘垂足
-        if (rc != 0) { std::printf("PerpendicularProjection2 rc=%ld\n", rc); return 1; }
-        drawSeg(ov, W, H, cornerMeas.x, cornerMeas.y, foot2.x, foot2.y, 0);
+        const int LW = 3;
+        drawLineByX(ov, t1, t2, 980, 1820, LW);    // 顶边（延伸覆盖直边段）
+        drawLineByX(ov, b1, b2, 980, 1820, LW);    // 底边
+        drawLineByY(ov, l1, l2, 140, 1850, LW);    // 左边
+        drawLineByY(ov, r1, r2, 140, 1850, LW);    // 右边
+        drawCircleOutline(ov, cFit.x, cFit.y, rFit, 2);
+        drawCross(ov, cFit.x, cFit.y, 22, 2);      // 孔心
+        drawCross(ov, cornerTL.x, cornerTL.y, 30, 3); // 角点（虚拟交点）
+        SciPoint foot1, foot2;
+        rc = gm.PerpendicularProjection(cFit, t1, t2, &foot1); if (rc) { std::printf("perp1 rc=%ld\n", rc); return 1; }
+        rc = gm.PerpendicularProjection(cFit, r1, r2, &foot2); if (rc) { std::printf("perp2 rc=%ld\n", rc); return 1; }
+        drawSeg(ov, cFit.x, cFit.y, foot1.x, foot1.y, 2); // 孔心->顶边垂距
+        drawSeg(ov, cFit.x, cFit.y, foot2.x, foot2.y, 2); // 孔心->右边垂距
+        drawSeg(ov, cornerTL.x, cornerTL.y, cFit.x, cFit.y, 2); // 角点->孔心
         if (!saveImg(ov, W, H, "measure_overlay")) return 2;
     }
 
-    // --- 6. 图：圆度极坐标偏差图（偏差放大 ×20 叠加在名义圆上） ---
+    // --- 8. 图：圆度极坐标偏差图（径向偏差 ×60 叠加在名义圆上） ---
     {
         const int PW = 360, PH = 360;
         std::vector<unsigned char> plot(PW * PH, 255);
-        const double pcx = 180, pcy = 180, R0 = 120, MAG = 20;
-        drawCircleOutline(plot, PW, PH, pcx, pcy, R0, 200);          // 名义圆（参考）
-        drawCross(plot, PW, PH, pcx, pcy, 4, 200);
-        drawPolarProfile(plot, PW, PH, phiClean, devClean, pcx, pcy, R0, MAG, 150); // 干净孔
-        drawPolarProfile(plot, PW, PH, phiDef, devDef, pcx, pcy, R0, MAG, 0);       // 平面缺陷
+        const double pcx = 180, pcy = 180, R0 = 120, MAG = 60;
+        // 名义参考圆（灰）
+        for (int i = 0; i < 1440; ++i) { double a = i * PI / 720.0; int x = (int)(pcx + R0 * std::cos(a) + 0.5), y = (int)(pcy + R0 * std::sin(a) + 0.5); if (x >= 0 && x < PW && y >= 0 && y < PH) plot[y * PW + x] = 205; }
+        { int x = (int)pcx, y = (int)pcy; for (int d = -4; d <= 4; ++d) { if (x + d >= 0 && x + d < PW) plot[y * PW + x + d] = 205; if (y + d >= 0 && y + d < PH) plot[(y + d) * PW + x] = 205; } }
+        drawPolarProfile(plot, PW, PH, phiH, devH, pcx, pcy, R0, MAG, 0); // 真实孔缘偏差
         if (!saveImg(plot, PW, PH, "roundness_plot")) return 2;
     }
 
-    // --- 7. 图：直线度偏差剖面（×20 放大，上=干净边，下=2px 凸起边） ---
+    // --- 9. 图：直线度偏差剖面（×40 放大，上=左长边，下=右长边） ---
     {
         const int PW = 480, PH = 220;
         std::vector<unsigned char> plot(PW * PH, 255);
-        const double ax1 = 60, ax2 = 160, MAG = 20;
-        drawSeg(plot, PW, PH, 10, ax1, PW - 10, ax1, 200);
-        drawSeg(plot, PW, PH, 10, ax2, PW - 10, ax2, 200);
-        auto plotProfile = [&](SciPointArray& pts, const std::vector<double>& dev, double axis, unsigned char v) {
+        const double ax1 = 70, ax2 = 165, MAG = 40;
+        auto axis = [&](double a) { for (int x = 10; x < PW - 10; ++x) plot[(int)a * PW + x] = 205; };
+        axis(ax1); axis(ax2);
+        auto plotProfile = [&](SciPointArray& pts, const std::vector<double>& dev, double ay, unsigned char v) {
             std::vector<int> idx(pts.Length());
             for (int i = 0; i < (int)idx.size(); ++i) idx[i] = i;
-            std::sort(idx.begin(), idx.end(), [&](int a, int b) { return pts[a].x < pts[b].x; });
+            std::sort(idx.begin(), idx.end(), [&](int a, int b) { return pts[a].y < pts[b].y; });
+            double y0 = 420, y1 = 1480; // 长边 y 跨度
             double px = -1, py = -1;
             for (int k = 0; k < (int)idx.size(); ++k) {
                 int i = idx[k];
-                double x = 10 + (pts[i].x - 60.0) / 400.0 * (PW - 20);
-                double y = axis - dev[i] * MAG;
-                if (k > 0) drawSeg(plot, PW, PH, px, py, x, y, v);
+                double x = 10 + (pts[i].y - y0) / (y1 - y0) * (PW - 20);
+                double y = ay - dev[i] * MAG;
+                if (k > 0) { double dx = x - px, dy = y - py; int n = (int)std::ceil(std::max(std::fabs(dx), std::fabs(dy))) + 1;
+                    for (int s = 0; s <= n; ++s) { double t = (double)s / n; int xx = (int)(px + t * dx + 0.5), yy = (int)(py + t * dy + 0.5); if (xx >= 0 && xx < PW && yy >= 0 && yy < PH) plot[yy * PW + xx] = v; } }
                 px = x; py = y;
             }
         };
-        plotProfile(topPts, devClean2, ax1, 120);
-        plotProfile(bumpPts, devBump2, ax2, 0);
+        plotProfile(leftPts, devLeft, ax1, 90);
+        plotProfile(rightPts, devRight, ax2, 0);
         if (!saveImg(plot, PW, PH, "straightness_profile")) return 2;
     }
 
-    // --- 8. 汇总表：实测 vs 真值 ---
-    // SDK 定位器的坐标约定为像素中心 (0.5, 0.5)，绝对坐标真值需 +0.5；距离/角度真值不受影响
-    const double PXC = 0.5;
-    std::printf("\n==== CH21 measured vs ground truth ====\n");
-    std::printf("%-38s meas=%9.4f  GT=%9.4f\n", "line-line angle (deg)", angleMeas, angleGT);
-    std::printf("%-38s meas=%9.4f  GT=%9.4f\n", "hole center -> top edge dist (px)", holeDistMeas, holeDistGT);
-    std::printf("%-38s meas=(%.3f, %.3f)  GT=(%.3f, %.3f)\n", "corner point (px)",
-                cornerMeas.x, cornerMeas.y, cornerGTx + PXC, cornerGTy + PXC);
-    std::printf("%-38s meas=%9.4f  GT=%9.4f\n", "corner -> bottom edge dist (px)", cornerDistMeas, cornerDistGT);
-    std::printf("%-38s meas=%9.4f  GT=%9.4f\n", "corner -> hole center dist (px)", cornerHoleMeas, cornerHoleGT);
-    std::printf("%-38s meas=%9.4f  GT=%9.4f (span %.1f px)\n", "parallelism bottom|top (px)", parMeas, parGT, bxMax - bxMin);
-    std::printf("%-38s meas=(%.3f, %.3f)  GT=(%.3f, %.3f)\n", "hole center (px)", cFit.x, cFit.y, HX + PXC, HY + PXC);
-    std::printf("%-38s meas=%9.4f  GT=%9.4f\n", "hole radius (px)", rFit, HR);
-    std::printf("%-38s clean=%8.4f  defect=%8.4f (defect expected ~3.0)\n", "roundness max-min (px)", roundClean, roundDefect);
-    std::printf("%-38s clean=%8.4f  defect=%8.4f\n", "GDT Roundness [0,1]", gdtRoundClean, gdtRoundDefect);
-    std::printf("%-38s clean=%8.4f  bump  =%8.4f (bump expected ~2.0)\n", "straightness max-min (px)", straightClean, straightBump);
-    std::printf("%-38s clean=%8.6f  bump  =%8.6f\n", "GDT Straightness [0,1]", gdtStraightClean, gdtStraightBump);
+    // --- 10. 汇总：全部实测值（真实零件，无解析真值） ---
+    std::printf("\n==== CH21 geometric measurement on real cover-glass (px) ====\n");
+    std::printf("%-34s %10.4f\n", "angle top|bottom (deg)", angTopBot);
+    std::printf("%-34s %10.4f\n", "angle left|right (deg)", angLeftRight);
+    std::printf("%-34s %10.4f\n", "corner squareness top^left (deg)", angTopLeft);
+    std::printf("%-34s (%.3f, %.3f)\n", "corner top^left (px)", cornerTL.x, cornerTL.y);
+    std::printf("%-34s %10.4f\n", "hole center -> top edge (px)", hole2top);
+    std::printf("%-34s %10.4f\n", "hole center -> right edge (px)", hole2right);
+    std::printf("%-34s %10.4f\n", "corner -> hole center (px)", corner2hole);
+    std::printf("%-34s (%.3f, %.3f) r=%.3f\n", "hole center / radius (px)", cFit.x, cFit.y, rFit);
+    std::printf("%-34s %10.3f\n", "panel width L<->R (px)", panelW);
+    std::printf("%-34s %10.3f\n", "panel height T<->B (px)", panelH);
+    std::printf("%-34s %10.4f\n", "parallelism left|right (px)", parLR);
+    std::printf("%-34s %10.4f\n", "parallelism top|bottom (px)", parTB);
+    std::printf("%-34s %10.4f\n", "roundness hole max-min (px)", roundHole);
+    std::printf("%-34s %10.4f\n", "straightness left edge (px)", straightLeft);
+    std::printf("%-34s %10.4f\n", "straightness right edge (px)", straightRight);
+    std::printf("%-34s %10.4f\n", "edge LSQ RMSE top (px)", rmseTop);
+    std::printf("%-34s %10.4f\n", "edge LSQ RMSE left (px)", rmseLeft);
+    std::printf("%-34s clean=%.6f\n", "GDT Roundness [0,1]", gdtRound);
+    std::printf("%-34s L=%.6f R=%.6f\n", "GDT Straightness [0,1]", gdtStrL, gdtStrR);
     std::printf("CH21 EXAMPLE OK\n");
     return 0;
 }
