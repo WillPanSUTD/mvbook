@@ -16,6 +16,7 @@
 #include <random>
 #include <vector>
 #include <functional>
+#include <algorithm>
 
 // !! SDK 缺陷（本章实测，均为进程级状态污染）：
 // 1) 调用过 SciSvThreshold::ManualThreshold 之后，同进程内 SciSvKNNClassifier::Train
@@ -690,11 +691,158 @@ static int runClassify() {
     return 0;
 }
 
+// ================ 阶段 3：真实样图特征提取（异物分选演示） ================
+// 真实样图 sample\particles.jpg = 奥普特 Smart3 深度学习示例方案"图像分类图片/001.jpg"：
+// 一支半透明软管上散落多颗暗色异物（圆点、细长碎屑、块状碎屑团）。本阶段只做一件事——
+// 在真实图上分割异物、提取与合成实验完全相同的 4 维区域特征，证明合成的"圆点/纤维/团簇"
+// 特征模型确有真实工业对应物。分类器训练仍用合成集（真实异物无标注、数量过少、缺受控
+// 边界样本，无法支撑 40/20 切分与置信度对照实验，见正文）。
+//
+// 本阶段调用 ManualThreshold，与 KNN Train 不能同进程（缺陷 1）——故独立成第三个进程相位，
+// 全程不触碰任何分类器。
+
+// 3x5 点阵数字，用于在分割图上标注异物序号
+static const unsigned char DIG[10][5] = {
+    {0x7,0x5,0x5,0x5,0x7},{0x2,0x6,0x2,0x2,0x7},{0x7,0x1,0x7,0x4,0x7},{0x7,0x1,0x7,0x1,0x7},
+    {0x5,0x5,0x7,0x1,0x1},{0x7,0x4,0x7,0x1,0x7},{0x7,0x4,0x7,0x5,0x7},{0x7,0x1,0x1,0x1,0x1},
+    {0x7,0x5,0x7,0x5,0x7},{0x7,0x5,0x7,0x1,0x7}
+};
+static void drawDigit(std::vector<unsigned char>& buf, int W, int H, int x, int y, int d, unsigned char g) {
+    if (d < 0 || d > 9) return;
+    for (int r = 0; r < 5; ++r)
+        for (int c = 0; c < 3; ++c)
+            if (DIG[d][r] & (1 << (2 - c))) {
+                int px = x + c, py = y + r;
+                if (px >= 0 && px < W && py >= 0 && py < H) buf[py * W + px] = g;
+            }
+}
+
+static int runRealFeat() {
+    SCIMV::SciSvThreshold th;
+    SCIMV::SciSvBlobAnalysis ba;
+    SCIMV::SciSvRegionFeature rf;
+
+    SciImage src;
+    if (!src.ReadImage("sample\\particles.jpg")) {
+        std::printf("cannot read sample\\particles.jpg\n"); return 1;
+    }
+    int W = src.Width(), H = src.Height(), step = src.Step(), ch = src.Channels();
+    unsigned char* sp = src.ImageData();
+    if (!sp || W <= 0 || H <= 0) { std::printf("bad image %dx%d\n", W, H); return 1; }
+    std::vector<unsigned char> full((size_t)W * H);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            full[(size_t)y * W + x] = (ch == 1) ? sp[(size_t)y * step + x]
+                                                : sp[(size_t)y * step + x * ch];
+    std::printf("== real sample ==\nsample\\particles.jpg  %dx%d ch=%d (Smart3 deep-learning demo 001)\n", W, H, ch);
+
+    // 异物聚集区 ROI（避开管体底部的印刷文字 / 钢印 / 条码）
+    const int RX0 = 530, RY0 = 140, RX1 = 930, RY1 = 372;
+    const int RW = RX1 - RX0, RH = RY1 - RY0;
+    SciImage img(full.data(), W, H, W, 1, SCI_IMAGE_8U);
+    SciROI roi;
+    SciPoint tl(RX0, RY0), br(RX1, RY1);
+    roi.GenRect1(tl, br);
+
+    // 暗目标分割：管体亮（~150+），异物近黑（<100）
+    SciImage bin;
+    SciRegion reg;
+    long rc = th.ManualThreshold(img, roi, 0, 100, SCI_THRESHOLD_TYPE_WHITE, 0, &bin, &reg);
+    CK("ManualThreshold(real)");
+
+    // 面积过滤：保留 [80, 8000]，剔除印刷网点与零碎噪声
+    SciRegion mask;
+    SciVarArray minV, maxV, ft, fhF, fhMin, fhMax;
+    ft.Append(SciVar((int)SCI_REGION_AREA));
+    minV.Append(SciVar(80.0));
+    maxV.Append(SciVar(8000.0));
+    SciRegionArray blobs;
+    SciMatrix feats;
+    rc = ba.BlobAnalysis(reg, img, roi, mask, minV, maxV, ft, false,
+                         fhF, fhMin, fhMax, false, false, &blobs, &feats);
+    CK("BlobAnalysis(real)");
+    int nb = blobs.Length();
+    std::printf("ROI [%d,%d]-[%d,%d]; threshold<=100; %d foreign-matter blobs (area in [80,8000])\n\n",
+                RX0, RY0, RX1, RY1, nb);
+    if (nb < 1) { std::printf("no particle segmented\n"); return 1; }
+
+    // 区域特征：area/aniso/circ/comp + 外接正矩形角点（用于画框）
+    const int NF = 8;
+    SciVarArray want;
+    const int ids[NF] = { SCI_REGION_AREA, SCI_REGION_ANISOMETRY,
+                          SCI_REGION_CIRCULARDEGREES, SCI_REGION_COMPACTNESS,
+                          SCI_REGION_RECT1_UPPER_LEFT_CORNER_X, SCI_REGION_RECT1_UPPER_LEFT_CORNER_Y,
+                          SCI_REGION_RECT1_LOWER_RIGHT_CORNER_X, SCI_REGION_RECT1_LOWER_RIGHT_CORNER_Y };
+    for (int k = 0; k < NF; ++k) want.Append(SciVar(ids[k]));
+    SciMatrix m;
+    rc = rf.CalRegionFeature(blobs, want, &m);
+    CK("CalRegionFeature(real)");
+
+    struct P { double area, aniso, circ, comp; int ulx, uly, lrx, lry, cx; };
+    std::vector<P> ps(nb);
+    for (int b = 0; b < nb; ++b) {
+        P& q = ps[b];
+        q.area = matAt(m, NF, 0, b); q.aniso = matAt(m, NF, 1, b);
+        q.circ = matAt(m, NF, 2, b); q.comp = matAt(m, NF, 3, b);
+        q.ulx = (int)(matAt(m, NF, 4, b) + 0.5); q.uly = (int)(matAt(m, NF, 5, b) + 0.5);
+        q.lrx = (int)(matAt(m, NF, 6, b) + 0.5); q.lry = (int)(matAt(m, NF, 7, b) + 0.5);
+        q.cx = (q.ulx + q.lrx) / 2;
+    }
+    // 从左到右编号 P1..Pn（与正文表一致）
+    std::vector<int> ord(nb);
+    for (int i = 0; i < nb; ++i) ord[i] = i;
+    std::sort(ord.begin(), ord.end(), [&](int a, int b) { return ps[a].cx < ps[b].cx; });
+
+    std::printf("idx   area   aniso   circ   comp   resembles\n");
+    for (int i = 0; i < nb; ++i) {
+        const P& q = ps[ord[i]];
+        // 形态归类仅为观察性描述（真实异物无标注，非训练真值）
+        const char* like = (q.aniso >= 2.5) ? "fiber-like (elongated sliver)"
+                         : (q.area >= 600.0 && q.circ < 0.6) ? "cluster-like (irregular chip)"
+                         : "dot-like (compact blob)";
+        std::printf("P%-2d %6.0f %6.2f %6.3f %6.3f   %s\n",
+                    i + 1, q.area, q.aniso, q.circ, q.comp, like);
+    }
+    std::printf("\nfeatures identical to the synthetic pipeline (area/aniso/circ/comp);\n"
+                "real foreign matter populates the same dot/fiber/cluster morphology space.\n");
+
+    // ---- 输出图：左=灰度 ROI；右=灰度 ROI + 分割框 + 序号 ----
+    const int GAP = 10;
+    const int totW = RW * 2 + GAP, totH = RH;
+    std::vector<unsigned char> fig((size_t)totW * totH, 255);
+    for (int y = 0; y < RH; ++y)
+        for (int x = 0; x < RW; ++x) {
+            unsigned char g = full[(size_t)(RY0 + y) * W + (RX0 + x)];
+            fig[(size_t)y * totW + x] = g;                       // 左面板
+            fig[(size_t)y * totW + (RW + GAP) + x] = g;          // 右面板（底图）
+        }
+    int xoff = RW + GAP;
+    auto setR = [&](int x, int y, unsigned char g) {
+        if (x >= 0 && x < RW && y >= 0 && y < RH) fig[(size_t)y * totW + xoff + x] = g;
+    };
+    for (int i = 0; i < nb; ++i) {
+        const P& q = ps[ord[i]];
+        int x0 = q.ulx - RX0, y0 = q.uly - RY0, x1 = q.lrx - RX0, y1 = q.lry - RY0;
+        for (int x = x0 - 1; x <= x1 + 1; ++x) { setR(x, y0 - 1, 255); setR(x, y1 + 1, 255); setR(x, y0 - 2, 0); setR(x, y1 + 2, 0); }
+        for (int y = y0 - 1; y <= y1 + 1; ++y) { setR(x0 - 1, y, 255); setR(x1 + 1, y, 255); setR(x0 - 2, y, 0); setR(x1 + 2, y, 0); }
+        // 序号标在框左上方（白底黑字两遍提升对比）
+        int lx = x0 - 1, ly = y0 - 8;
+        for (int dy = -1; dy <= 5; ++dy) for (int dx = -1; dx <= 3; ++dx) setR(lx + dx, ly + dy, 255);
+        drawDigit(fig, totW, totH, xoff + lx, ly, i + 1, 0);
+    }
+    savePng(fig, totW, totH, "real_particles");
+    std::printf("real_particles.png: left = grayscale tube ROI, right = %d segmented particles (boxes P1..P%d left-to-right)\n",
+                nb, nb);
+    std::printf("\nCH29 REALFEAT OK\n");
+    return 0;
+}
+
 int main(int argc, char** argv) {
     std::setvbuf(stdout, NULL, _IONBF, 0);   // 无缓冲：SDK 崩溃时仍能看到已打印内容
     const char* phase = argc > 1 ? argv[1] : "";
     if (std::strcmp(phase, "extract") == 0) return runExtract();
     if (std::strcmp(phase, "classify") == 0) return runClassify();
-    std::printf("usage: demo.exe extract|classify\n");
+    if (std::strcmp(phase, "realfeat") == 0) return runRealFeat();
+    std::printf("usage: demo.exe extract|classify|realfeat\n");
     return 1;
 }
