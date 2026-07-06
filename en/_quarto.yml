@@ -5,6 +5,11 @@ lang: en
 
 book:
   title: "Machine Vision Algorithms: Principles and Industrial Practice"
+  author:
+    - name: Will Pan
+      orcid: 0000-0002-0933-2453
+      affiliations:
+        - name: OPT Machine Vision
   chapters:
     - index.qmd
     - notations.qmd

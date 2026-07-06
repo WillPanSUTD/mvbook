@@ -9,3 +9,9 @@ by pseudocode and runnable SciVision SDK C++ examples, and presents
 lines.
 
 The companion code for the book lives in the repository's `code/` directory.
+
+## About the Author {.unnumbered}
+
+Will Pan is a researcher in machine vision and 3D imaging — industrial 3D imaging,
+point-cloud and mesh processing, measurement and inspection, and robot vision.
+Ph.D. from the Singapore University of Technology and Design (SUTD).

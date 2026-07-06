@@ -5,6 +5,11 @@ lang: zh
 
 book:
   title: 机器视觉算法——原理与工业实践
+  author:
+    - name: 潘威 (Will Pan)
+      orcid: 0000-0002-0933-2453
+      affiliations:
+        - name: OPT Machine Vision
   chapters:
     - index.qmd
     - notations.qmd
