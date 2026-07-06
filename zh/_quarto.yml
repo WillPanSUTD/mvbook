@@ -1,8 +1,6 @@
 project:
   type: book
 
-lang: zh
-
 book:
   title: 机器视觉算法——原理与工业实践
   author:
@@ -53,6 +51,7 @@ bibliography:
 
 format:
   html:
+    lang: zh
     css: mvbook.css
     toc-depth: 3
     fig-align: center
