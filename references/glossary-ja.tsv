@@ -19,3 +19,12 @@ zh	en	ja
 匹配	matching	マッチング
 缺陷检测	defect detection	欠陥検出
 轮廓	contour	輪郭
+背光	backlight	バックライト（透過照明）
+导光板	light guide plate	導光板
+分割	segmentation	セグメンテーション
+全局阈值	global thresholding	大域閾値
+带阈值	band thresholding	バンド閾値
+双峰直方图	bimodal histogram	双峰性ヒストグラム
+二值图像	binary image	二値画像
+高斯噪声	Gaussian noise	ガウシアンノイズ
+灰度值	gray value	グレースケール値

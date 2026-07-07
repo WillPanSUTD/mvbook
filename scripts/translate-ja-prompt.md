@@ -1,6 +1,6 @@
 # JA translation prompt (Phase 1)
 
-**Chosen engine (Phase-2 default):** <FILL IN AFTER BAKE-OFF, Step 6>
+**Chosen engine (Phase-2 default):** glm (mcp__glm__chat, model glm-5.2) — won the bake-off vs doubao/qwen/kimi: most natural technical Japanese in である register, correct term handling (背光→バックライト, band→バンド閾値, bimodal→双峰性ヒストグラム), full structure/math/ref preservation. Use temperature 0.2.
 
 Given a chapter's Chinese source, its parallel English source, and the glossary,
 produce the Japanese `.qmd`. Rules (non-negotiable):
