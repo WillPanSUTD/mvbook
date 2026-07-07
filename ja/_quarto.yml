@@ -13,6 +13,8 @@ book:
     - notations.qmd
     - part: part_foundations.qmd
       chapters: [math_preliminaries.qmd]
+    - part: part_enhancement.qmd
+      chapters: [thresholding.qmd]
     - references.qmd
   sidebar:
     style: floating
