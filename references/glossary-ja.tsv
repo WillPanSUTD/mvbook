@@ -1,0 +1,21 @@
+zh	en	ja
+机器视觉	machine vision	マシンビジョン
+阈值分割	thresholding	閾値処理
+灰度	grayscale	グレースケール
+卷积	convolution	畳み込み
+边缘检测	edge detection	エッジ検出
+形态学	morphology	モルフォロジー
+标定	calibration	キャリブレーション
+点云	point cloud	点群
+立体视觉	stereo vision	ステレオビジョン
+结构光	structured light	構造化光
+光度立体	photometric stereo	照度差ステレオ
+平坦度	flatness	平面度
+前景	foreground	前景
+背景	background	背景
+像素	pixel	画素
+直方图	histogram	ヒストグラム
+特征	feature	特徴
+匹配	matching	マッチング
+缺陷检测	defect detection	欠陥検出
+轮廓	contour	輪郭
