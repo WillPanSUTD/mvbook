@@ -11,6 +11,8 @@ book:
   chapters:
     - index.qmd
     - notations.qmd
+    - part: part_foundations.qmd
+      chapters: [math_preliminaries.qmd]
     - references.qmd
   sidebar:
     style: floating
