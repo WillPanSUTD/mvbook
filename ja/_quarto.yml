@@ -1,0 +1,45 @@
+project:
+  type: book
+
+book:
+  title: マシンビジョンアルゴリズム——原理と産業実践
+  author:
+    - name: 潘威 (Will Pan)
+      orcid: 0000-0002-0933-2453
+      affiliations:
+        - name: OPT Machine Vision
+  chapters:
+    - index.qmd
+  sidebar:
+    style: floating
+    collapse-level: 2
+    search: true
+  page-navigation: true
+
+bibliography:
+  - ../references/all.bib
+
+format:
+  html:
+    lang: ja
+    css: mvbook.css
+    toc-depth: 3
+    fig-align: center
+    lightbox: true
+    theme:
+      light: cosmo
+      dark: darkly
+  pdf:
+    pdf-engine: xelatex
+    latex-tinytex: false
+    documentclass: scrreprt
+    toc: true
+    toc-depth: 2
+    keep-tex: false
+    include-in-header:
+      text: |
+        \usepackage{xeCJK}
+        \setCJKmainfont{Yu Mincho}
+        \setCJKsansfont{Yu Gothic}
+        \usepackage{rotating}
+        \usepackage{booktabs}
