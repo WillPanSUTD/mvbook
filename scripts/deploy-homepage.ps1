@@ -25,7 +25,7 @@ New-Item -ItemType Directory -Force -Path $bookDest | Out-Null
 
 # 4. Mirror HTML sites; exclude the in-book PDF (ASCII copies published at parent)
 function Invoke-Mirror($src, $dst) {
-    robocopy $src $dst /MIR /XF *.pdf /NFL /NDL /NJH /NJS /NP | Out-Null
+    robocopy $src $dst /MIR /XF *.pdf *.qmd *.cpp *.h *.hpp /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE): $src -> $dst" }
 }
 Invoke-Mirror $enBook (Join-Path $bookDest 'en')
@@ -33,7 +33,7 @@ Invoke-Mirror $zhBook (Join-Path $bookDest 'zh')
 
 # 5. Copy + ASCII-rename the single PDF from each _book
 function Copy-BookPdf($srcBook, $destName) {
-    $pdf = Get-ChildItem -Path $srcBook -Filter *.pdf | Select-Object -First 1
+    $pdf = Get-ChildItem -Path $srcBook -Filter *.pdf | Sort-Object Name | Select-Object -First 1
     if (-not $pdf) { throw "No PDF found in $srcBook" }
     Copy-Item $pdf.FullName (Join-Path $bookDest $destName) -Force
 }
@@ -53,3 +53,5 @@ Write-Host "To publish, in $DestRoot :"
 Write-Host "  git add static/book config/_default/menus.yaml content"
 Write-Host "  git commit -m 'content: publish machine-vision book (HTML + PDF)'"
 Write-Host "  git push   # then run your usual Hugo -> github.io deploy"
+
+exit 0
