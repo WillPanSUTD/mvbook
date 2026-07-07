@@ -10,6 +10,8 @@ book:
         - name: OPT Machine Vision
   chapters:
     - index.qmd
+    - notations.qmd
+    - references.qmd
   sidebar:
     style: floating
     collapse-level: 2
