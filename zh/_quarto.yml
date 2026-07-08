@@ -71,3 +71,10 @@ format:
         \usepackage{ctex}
         \usepackage{rotating}
         \usepackage{booktabs}
+        % Top-align side-by-side subfigure minipages so paired images line up
+        % even when their sub-captions differ in line count (Quarto emits
+        % \begin{minipage}{..} with no position -> defaults to vertical center).
+        \makeatletter
+        \let\mvbook@orig@minipage\minipage
+        \renewcommand{\minipage}{\@ifnextchar[{\mvbook@orig@minipage}{\mvbook@orig@minipage[t]}}
+        \makeatother
