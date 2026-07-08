@@ -10,12 +10,14 @@ $root = Split-Path $PSScriptRoot -Parent   # mvbook repo root
 if (-not $SkipRender) {
     & (Join-Path $PSScriptRoot 'build-en.ps1')
     & (Join-Path $PSScriptRoot 'build-zh.ps1')
+    & (Join-Path $PSScriptRoot 'build-ja.ps1')
 }
 
 # 2. Resolve source _book dirs
 $enBook = Join-Path $root 'en\_book'
 $zhBook = Join-Path $root 'zh\_book'
-foreach ($b in @($enBook, $zhBook)) {
+$jaBook = Join-Path $root 'ja\_book'
+foreach ($b in @($enBook, $zhBook, $jaBook)) {
     if (-not (Test-Path $b)) { throw "Rendered book not found: $b (run without -SkipRender first)" }
 }
 
@@ -30,6 +32,7 @@ function Invoke-Mirror($src, $dst) {
 }
 Invoke-Mirror $enBook (Join-Path $bookDest 'en')
 Invoke-Mirror $zhBook (Join-Path $bookDest 'zh')
+Invoke-Mirror $jaBook (Join-Path $bookDest 'ja')
 
 # 5. Copy + ASCII-rename the single PDF from each _book
 function Copy-BookPdf($srcBook, $destName) {
@@ -39,6 +42,7 @@ function Copy-BookPdf($srcBook, $destName) {
 }
 Copy-BookPdf $enBook 'machine-vision-algorithms-en.pdf'
 Copy-BookPdf $zhBook 'machine-vision-algorithms-zh.pdf'
+Copy-BookPdf $jaBook 'machine-vision-algorithms-ja.pdf'
 
 # 6. Refresh chooser page from the version-controlled template
 Copy-Item (Join-Path $PSScriptRoot 'homepage\book-index.html') (Join-Path $bookDest 'index.html') -Force
