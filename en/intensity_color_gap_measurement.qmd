@@ -64,6 +64,10 @@ Note a pattern here that is worth committing to memory: **one position defect sh
 Pitch measurement shares the same subpixel edge kernel as the caliper — the ≤0.01 px center error in this experiment is of the same order as the single-edge localization precision in @sec-caliper_measurement. The difference is only in scheduling: a caliper measures one edge pair at a time; the pitch measurer measures a whole row at once.
 :::
 
+@fig-icg-real-measure demonstrates the same color, gap, and pitch measurements on real industrial workpieces: on a three-core cable cross-section (MVTec AD `cable` [@Bergmann2019]), the green and blue insulation ROIs separate by $\Delta E = 49.1$ in CIELAB for reliable wire-order verification; on a telecentric backlit spark plug (HALCON `spark_plug_01.png` [@Steger2018]), a vertical measurement band locates the electrode gap to subpixel accuracy at 20.6 px; and on a backlit saw blade (HALCON `saw_01.png` [@Steger2018]), locating 12 tooth tips yields a mean tooth pitch of $49.3 \pm 5.5$ px.
+
+![Real industrial color, gap, and pitch measurements. (a) Cable core insulation color ROIs ($\Delta E_{G,B}=49.1$; source: MVTec AD `cable` [@Bergmann2019], CC BY-NC-SA 4.0); (b) subpixel spark-plug electrode gap (20.6 px; source: Steger et al. [@Steger2018] `spark_plug_01.png`); (c) periodic saw-blade tooth pitch (12 tips, $49.3\pm 5.5$ px; source: [@Steger2018] `saw_01.png`).](figures/intensity_color_gap_measurement/real_industrial_measure.png){#fig-icg-real-measure}
+
 ## SciVision Implementation {#sec-icg-scivision}
 
 The three classes of measurement are handled by `SciSvIntensityMeasurement`, `SciSvColorMeasurement`, and `SciSvPitchMeasurer` respectively. Intensity measurement:

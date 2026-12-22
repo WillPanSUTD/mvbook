@@ -78,18 +78,18 @@ $$
 
 Blur is a form of averaging: it squeezes gray values toward the mean, and the variance drops accordingly — it is the fastest to compute, but what it measures is **global contrast**, not detail. Which of the two is better? Let the experiments speak.
 
-We synthesize a 480×360 test scene (@fig-cl-scene): the top row holds four groups of vertical stripes with periods of 2, 4, 6, and 8 px, the equivalent of a simple resolution chart; the middle row holds a 4 px checkerboard and a block of random speckle simulating text-like texture; the bottom row holds a dark rectangle providing step edges and a diagonal black-and-white edge; in addition, two bright lines 1 px wide run across the frame. From the finest 1 px structures to the coarsest large light-and-dark blocks, every spatial scale is represented.
+We use a real 480×360 industrial photograph of silkscreen printing on a relay module as our in-focus test image (@fig-cl-scene; source image adapted from the MVTec HALCON companion dataset `print_inspection/relay_01.png` of Steger, Ulrich & Wiedemann [@Steger2018]). It contains fine silkscreened text, schematic diagram lines, sharp white housing boundaries, and dark background regions — spanning every spatial scale from single-pixel strokes to large light-and-dark blocks.
 
-![Synthetic test scene (480×360). Top row: four groups of vertical stripes with periods of 2/4/6/8 px; middle row: a 4 px checkerboard and a text-like speckle block; bottom row: a step-edge dark rectangle and a diagonal edge; one horizontal and one vertical 1 px bright line run across the frame.](figures/cameras_and_lenses/scene_sharp.png){#fig-cl-scene}
+![Real in-focus industrial relay image (480×360; adapted from Steger, Ulrich & Wiedemann [@Steger2018], MVTec HALCON companion dataset `print_inspection/relay_01.png`). The frame combines fine silkscreen characters, wiring symbols, crisp housing edges, and large bright/dark patches.](figures/cameras_and_lenses/scene_sharp.png){#fig-cl-scene}
 
-We then simulate progressive defocus with Gaussian blur (a real defocus spot is approximately a uniform disk of confusion; the Gaussian is its smooth first-order approximation — see @sec-spatial_filtering for the filter itself), with $\sigma$ taking the seven levels 0, 0.8, 1.6, 2.4, 3.2, 4.8, 6.4, and the kernel size chosen as the odd number near $K \approx 6\sigma$. @fig-cl-defocus shows two of the levels: at $\sigma=2.4$, the fine stripe groups with periods of 2 px and 4 px have completely melted into uniform gray blocks — that detail is gone for good — while the coarse stripes, the rectangle, and the diagonal edge survive; at $\sigma=6.4$, all stripes and the checkerboard are wiped flat, and only large patches of light and dark remain.
+We then simulate progressive defocus with Gaussian blur (a real defocus spot is approximately a uniform disk of confusion; the Gaussian is its smooth first-order approximation — see @sec-spatial_filtering for the filter itself), with $\sigma$ taking the seven levels 0, 0.8, 1.6, 2.4, 3.2, 4.8, 6.4, and the kernel size chosen as the odd number near $K \approx 6\sigma$. @fig-cl-defocus shows two of the levels: at $\sigma=2.4$, the fine printed characters and wiring lines have smeared into illegibility while the outer housing contour survives; at $\sigma=6.4$, all print detail is wiped flat, leaving only large patches of light housing and dark background.
 
 ::: {layout-ncol=2 #fig-cl-defocus}
 ![Moderate defocus ($\sigma=2.4$)](figures/cameras_and_lenses/defocus_mid.png){#fig-cl-defocus-a}
 
 ![Heavy defocus ($\sigma=6.4$)](figures/cameras_and_lenses/defocus_heavy.png){#fig-cl-defocus-b}
 
-Two defocus levels simulated by Gaussian blur. (a) $\sigma=2.4$: the 2/4 px fine stripe groups have melted into gray blocks, while the coarse stripes and large structures remain; (b) $\sigma=6.4$: all detail is gone, leaving only large patches of light and dark.
+Two defocus levels simulated by Gaussian blur on the real industrial relay image [@Steger2018]. (a) $\sigma=2.4$: fine printed text and thin schematic lines blur past legibility while outer contours survive; (b) $\sigma=6.4$: all fine markings disappear, leaving only coarse bright and dark blocks.
 :::
 
 For each blur level we compute both scores and normalize them to 1 at $\sigma=0$; the results are given in @tbl-cl-focus and @fig-cl-curve.
@@ -97,18 +97,18 @@ For each blur level we compute both scores and normalize them to 1 at $\sigma=0$
 | Blur $\sigma$ | Gradient (normalized) | Variance (normalized) |
 |:---:|:---:|:---:|
 | 0.0 | 1.0000 | 1.0000 |
-| 0.8 | 0.7330 | 0.6693 |
-| 1.6 | 0.3441 | 0.5125 |
-| 2.4 | 0.1850 | 0.4716 |
-| 3.2 | 0.1356 | 0.4552 |
-| 4.8 | 0.1145 | 0.4302 |
-| 6.4 | 0.1053 | 0.4068 |
+| 0.8 | 0.8137 | 0.9558 |
+| 1.6 | 0.5954 | 0.9028 |
+| 2.4 | 0.4635 | 0.8630 |
+| 3.2 | 0.3787 | 0.8304 |
+| 4.8 | 0.2809 | 0.7807 |
+| 6.4 | 0.2258 | 0.7390 |
 
-: Normalized scores of the two focus measures versus blur level (raw scores at $\sigma=0$: gradient method 66.4361, variance method 33.2610) {#tbl-cl-focus}
+: Normalized scores of the two focus measures versus blur level on the real relay image (raw scores at $\sigma=0$: gradient method 48.5345, variance method 44.3317) {#tbl-cl-focus}
 
-![Defocus response curves of the two focus measures (horizontal axis: blur $\sigma$; vertical axis: normalized score; black: gradient method, gray: variance method). Both curves decrease strictly monotonically, but the gradient method falls to 0.105 while the variance method plateaus at about 0.41.](figures/cameras_and_lenses/focus_curve.png){#fig-cl-curve}
+![Defocus response curves of the two focus measures (horizontal axis: blur $\sigma$; vertical axis: normalized score; black: gradient method, gray: variance method). Both curves decrease strictly monotonically, but the gradient method drops to 0.226 while the variance method stays high near 0.739.](figures/cameras_and_lenses/focus_curve.png){#fig-cl-curve}
 
-Both curves decrease strictly monotonically — either is "usable" as an autofocus objective — but the difference in quality is dramatic. **The gradient method discriminates far better than the variance method**: from $\sigma=1.6$ to 6.4, the gradient score drops from 0.344 all the way to 0.105 (a span of more than 3×), while the variance score eases only from 0.513 to 0.407, hitting a plateau early. The reason goes back to the nature of the two formulas: what blur erases is high-frequency detail, while the large light-and-dark structures — the dark rectangle, the diagonal edge — retain their global contrast at any blur level. The variance method looks only at contrast, so even when the image has blurred into nothing but color patches it still awards forty percent of the score; the gradient method watches the steepness of edges and reacts far more sensitively to the loss of detail. A focus measure with poor discrimination means a focus curve with a flat peak region and a nearly flat far-defocus region — the search algorithm can neither judge direction nor decide convergence.
+Both curves decrease strictly monotonically — either is "usable" as an autofocus objective — but the difference in quality is dramatic. **The gradient method discriminates far better than the variance method**: from in-focus to $\sigma=6.4$, the gradient score falls from 1.000 to 0.226 (nearly a 4.5× dynamic span), while the variance score eases only from 1.000 to 0.739. The reason goes back to the nature of the two formulas: blur erases high-frequency detail such as fine lettering and thin strokes, while the gross light-versus-dark contrast between the bright housing and dark background survives heavy blur. The variance method looks only at global contrast, so even when the text is completely unreadable it still awards over seventy percent of the peak score; the gradient method watches edge steepness and reacts far more sensitively to the loss of detail. A focus measure with poor discrimination means a focus curve with a flat peak region and a nearly flat far-defocus region — the search algorithm can neither judge direction nor decide convergence.
 
 Given a monotonic focus curve, **autofocus is hill climbing on that curve**: move the focus motor or the $Z$ axis, capture and score an image at each position, keep going in the direction of rising score, and stop once past the peak. The practical search strategy is **coarse-to-fine** in two stages: first sweep the whole travel with a large step to bracket the peak within an interval (also steering clear of noise artifacts on the far-defocus plateau); then scan that interval with a small step and fit a parabola to the few samples near the top, interpolating the best focus position to within a fraction of the step. The better the focus measure's discrimination, the more reliable the direction decisions in the coarse sweep, and the narrower the fine-scan interval can be drawn.
 
@@ -155,7 +155,7 @@ After a module maker's inspection equipment was duplicated onto a second product
 - **The upper bound on image quality is fixed on the optics side**, and no downstream algorithm can recover what is lost; selection calculations start from the pinhole model — $m = h/\mathrm{FOV}$, $f = m\cdot\mathrm{WD}/(1+m)$ — and then check the object-plane size each pixel covers.
 - **Calculate resolution from the requirement; do not buy it by budget**: the smallest feature must cover at least 2 pixels (3–4 with margin); on a sensor of the same size, smaller pixels mean worse full well capacity and dynamic range. **Moving workpieces require a global shutter.**
 - **Depth of field $\propto cN(m+1)/m^2$**: trade aperture for depth of field; at high magnification the depth of field collapses sharply. An ordinary lens's magnification varies with object distance ($\Delta m/m \approx \Delta Z/Z$), so high-precision dimensional measurement requires a telecentric lens, whose aperture must be no smaller than the measured object.
-- **Sharpness can and should be quantified**: the gradient-energy method measures high-frequency detail and discriminates far better than the gray-level variance method, which sees only global contrast (a tail-end gap of 0.105 versus 0.407 in this chapter's experiment); autofocus is a coarse-to-fine hill-climbing search on the focus curve.
+- **Sharpness can and should be quantified**: the gradient-energy method measures high-frequency detail and discriminates far better than the gray-level variance method, which sees only global contrast (a tail-end gap of 0.226 versus 0.739 on the real relay image in this chapter); autofocus is a coarse-to-fine hill-climbing search on the focus curve.
 - **Focus scores are relative quantities**: comparable only on the same scene, the same ROI, and the same method; when used as an acceptance criterion, fix a standard target and leave threshold margin for floating-point jitter.
 
 For systematic selection of cameras, lenses, and illumination, and a more complete optical analysis of telecentric imaging, see the book by Steger et al. [@Steger2018]; for the geometric derivations of the pinhole model, thin-lens imaging, and perspective projection, see Szeliski's textbook [@Szeliski2022]. This chapter compared only two focus measures — the gradient-energy and gray-level variance methods; to select among a much larger operator set, Pertuz et al. [@Pertuz2013] evaluate more than thirty focus-measure operators within a unified framework for robustness to noise, window size, and image content, a practical reference when picking a focus measure for autofocus or shape-from-focus.

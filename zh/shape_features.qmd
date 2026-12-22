@@ -82,6 +82,10 @@ Harris 角点提取的阈值敏感性。强筛选只留真正的尖角；弱筛�
 
 角点找到之后做什么？三类典型用途：用 2～3 个稳定角点做工件的**粗定位**（比模板匹配快得多）；标定板的方格交叉点本质就是角点，是 **相机标定** 的输入；以及作为特征匹配的兴趣点——@sec-feature_color_matching 的特征匹配内部第一步正是检测这类"往哪儿挪都变化"的点。
 
+@fig-sf-real-features 给出了角点与灰度纹理特征在真实工业样本（均源自 Steger 等人著作配套 MVTec HALCON 样例 [@Steger2018]）上的对比：在背光锯条上，Harris 角点响应精准锁定全部 13 处锐利齿尖；而在 16 级水平 GLCM 纹理分析中，无纺布的随机纤维纹理（对比度 $C=1.77$、均匀度 $H=0.62$）与晶圆规则芯片阵列（$C=2.90$、$H=0.67$）呈现出清晰可分的二阶统计差异。
+
+![真实工业样本的角点与灰度纹理特征（原图源自 Steger、Ulrich 与 Wiedemann [@Steger2018] MVTec HALCON 配套样例）。(a) 锯条图像 `saw_01.png` 上的 Harris 角点提取（锁定 13 处齿尖）；(b) 无纺布随机纤维 `nonwoven_01_01.png`（16 级 GLCM：$C=1.77, H=0.62$）；(c) 晶圆周期晶格 `wafer_dies.png`（$C=2.90, H=0.67$）。](figures/shape_features/real_industrial_features.png){#fig-sf-real-features}
+
 ## SciVision 实现 {#sec-sf2-scivision}
 
 骨架由 `SCIMV::SciSvSkeleton` 提供，两个接口配合使用：

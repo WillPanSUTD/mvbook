@@ -74,6 +74,10 @@ $$
 
 还要看清精度的本质上限：实测该 SDK 的圆心被**量化到 2 px 网格**、半径以约 0.2 px 步进——这是累加器格子尺寸的直接体现，再多的票也投不出格子以下的分辨率。所以工业上的标准套路是两段式：**霍夫粗定位，搜索线精测**——先用霍夫在全图把每个圆找出来（无先验、抗遮挡），再以检出的圆心半径为先验构造环形 ROI，交给 @sec-geometric_primitives 的径向搜索线 + 稳健拟合做亚像素精测。霍夫负责"在哪里"，搜索线负责"准到多少"——两章方法不是竞争关系，而是流水线的上下游。
 
+把霍夫直线与霍夫圆一并应用到真实工业冲压件上，效果同样直观。@fig-ht-real-sheet 以背光冲压金属板（原图源自 Steger、Ulrich 与 Wiedemann [@Steger2018]，MVTec HALCON 配套样例 `punching_sheet_inspection/punching_sheet_01.png`）为例，在 Canny 边缘图上联合检测出 3 条直线边界与 8 个冲孔圆心和半径，直接为后续冲孔缺失与偏位检测提供几何基元。
+
+![真实工业冲压板材的霍夫直线与霍夫圆联合检测（原图源自 Steger、Ulrich 与 Wiedemann [@Steger2018]，MVTec HALCON 配套样例 `punching_sheet_inspection/punching_sheet_01.png`）。(a) 实拍背光冲压板材；(b) Canny 边缘图；(c) 霍夫直线（蓝色，3 条）与霍夫圆（红色圆周与绿色圆心十字，8 个圆孔）联合检出结果。](figures/hough_transform/real_hough_industrial.png){#fig-ht-real-sheet}
+
 ## SciVision 实现 {#sec-ht-scivision}
 
 霍夫直线由 `SCIMV::SciSvHoughLines` 提供，内部含 Canny 边缘提取，直接吃灰度图：

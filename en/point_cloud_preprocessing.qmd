@@ -74,6 +74,10 @@ The result is nearly perfect: the segmentation yields **7197 pixels**, while the
 
 Height thresholding is only the starting point of 3D segmentation. When the height difference between target and background is not obvious, or when the regions to be separated are coplanar, you need more advanced means: **region growing** clusters adjacent points into patches by the continuity of normals or curvature, and **plane segmentation (RANSAC plane fitting)** directly extracts plane primitives one by one from the point cloud (echoing the primitive fitting of @sec-3d_measurement). But for the most common industrial targets of the "boss that rises a notch / groove that drops a notch" kind, a single height threshold is often enough — simple and reliable.
 
+@fig-pp-real-preproc chains median filtering, fixture-plane removal, and connected-component clustering on a real OPT LPF2-050-01 height map of cluttered motors: $5\times 5$ median filtering suppresses raw spikes around black occlusion dropouts, subtracting the fixture plate leaves 46.0% foreground, and area-filtered clustering consolidates 50 raw fragments into 6 clean motor instances ready for registration and 3D matching.
+
+![End-to-end 3D preprocessing on a real industrial range map (OPT LPF2-050-01 scan of cluttered DC motors). (a) Raw 16-bit height map with black occlusion dropouts and fixture plate; (b) after $5\times 5$ median filtering and background-plane removal; (c) connected-component clustering isolating 6 individual motor parts.](figures/point_cloud_preprocessing/real_cloud_preprocess.png){#fig-pp-real-preproc}
+
 ## SciVision Implementation {#sec-pp-scivision}
 
 The usability of this chapter's corresponding SciVision 3D module varies greatly in testing on this machine; it is recorded faithfully below for engineering trade-offs.

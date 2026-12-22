@@ -64,6 +64,10 @@ Lab 空间经过非线性变换，使得相同的 $\Delta E$ 大致对应相同�
 间距测量与卡尺共享同一套亚像素边缘内核——本实验中心误差 ≤0.01 px 的量级与 @sec-caliper_measurement 的单边定位精度一致。区别只在调度：卡尺一次测一对边，间距测量器一次测一整排。
 :::
 
+@fig-icg-real-measure 展示了上述颜色、间隙与节距三类测量在真实工业工件上的落地效果：在三芯电缆端面（MVTec AD `cable` [@Bergmann2019]）上，绿、蓝绝缘芯 ROI 的 CIELAB 色差达 $\Delta E = 49.1$，可稳定防错配；在远心背光火花塞图像（HALCON `spark_plug_01.png` [@Steger2018]）上，沿电极垂直扫描带亚像素定位出电极间隙 20.6 px；在锯条背光图像（HALCON `saw_01.png` [@Steger2018]）上，批量定位 12 个齿尖并测得平均齿距 $49.3 \pm 5.5$ px。
+
+![真实工业工件的颜色、间隙与节距测量案例。(a) 三芯电缆绝缘芯 ROI 颜色测量（绿蓝芯 $\Delta E=49.1$；原图源自 MVTec AD `cable` [@Bergmann2019]，CC BY-NC-SA 4.0）；(b) 火花塞电极间隙亚像素卡尺测量（实测 20.6 px；原图源自 Steger 等人 [@Steger2018] `spark_plug_01.png`）；(c) 锯条周期齿距测量（12 个齿尖，平均齿距 $49.3\pm 5.5$ px；原图源自 [@Steger2018] `saw_01.png`）。](figures/intensity_color_gap_measurement/real_industrial_measure.png){#fig-icg-real-measure}
+
 ## SciVision 实现 {#sec-icg-scivision}
 
 三类测量分别由 `SciSvIntensityMeasurement`、`SciSvColorMeasurement`、`SciSvPitchMeasurer` 承担。亮度测量：

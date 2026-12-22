@@ -26,27 +26,27 @@ Color is a design variable too. In monochrome inspection, a **complementary colo
 
 Even with the right illumination mode chosen, the **spatial uniformity** of the illumination can still go wrong. Non-uniformity has two major sources. The first is **vignetting**: a lens's natural light falloff follows the $\cos^4\theta$ law — illuminance decays with the fourth power of the **cosine** of the off-axis angle ($\cos^4\theta$) — and, combined with mechanical obstruction by the lens barrel, the corners of the frame are inherently darker than the center. The second is **source geometry**: unequal distances from the source to the surface, single-sided lighting, and unevenly aged LED beads all superimpose lateral brightness gradients. The result is that the same kind of surface shows different gray values at different positions in the image — which breaks precisely the implicit assumption behind most algorithms.
 
-We quantify this with a synthetic experiment. The ideal scene is $480\times360$ pixels: on a uniform background of gray value 160, there are five rows of text-like dark bands, three defect blobs, and two thin scratches 2 px wide, all targets at gray value 60. We then overlay a synthetic non-uniform illumination field: a radial falloff toward the corners of $1-0.45(r/r_{\max})^2$ (45% light loss at the corners), multiplied by a horizontal gradient from $0.9$ to $1.1$ simulating a single-sided source bias. The two images are shown in @fig-il-scenes.
+We quantify this on a real industrial BGA solder-ball array image (480×360; adapted from the MVTec HALCON companion dataset `bga_inspection/bga1_01.png` of Steger, Ulrich & Wiedemann [@Steger2018]). Under the original uniform lighting, solder-ball peaks reach 255 everywhere; we overlay a non-uniform illumination field combining radial corner falloff $1-0.55(r/r_{\max})^2$ with a horizontal gradient from $0.85$ to $1.15$ simulating a single-sided source bias. The two images are shown in @fig-il-scenes.
 
 ::: {layout-ncol=2 #fig-il-scenes}
-![Ideal uniform illumination](figures/illumination/scene_ideal.png){#fig-il-scenes-a}
+![Real uniformly illuminated BGA array (HALCON [@Steger2018])](figures/illumination/scene_ideal.png){#fig-il-scenes-a}
 
 ![With vignetting and lateral gradient](figures/illumination/scene_vignetted.png){#fig-il-scenes-b}
 
-The same scene imaged under two illuminations. (a) Ideal illumination: the background is 160 everywhere, the targets 60 everywhere; (b) synthetic non-uniform illumination: 45% light loss at the corners plus a horizontal gradient — the left side and the four corners are visibly darker, yet all target structures remain discernible to the eye.
+The same real BGA solder-ball array under two illuminations (source image [@Steger2018], `bga_inspection/bga1_01.png`). (a) Uniform illumination: solder-ball peaks reach 255 across the center and all four corners; (b) radial vignetting plus a horizontal gradient: balls on the left and in the corners darken markedly (TL/BL peaks drop to 202/198), yet remain clearly visible to the human eye.
 :::
 
-Note that to the human eye @fig-il-scenes-b does not look too bad — the targets are still clearly visible. But an algorithm is not a human eye. With background at 160 and targets at 60, take the midpoint $T=110$ as a fixed threshold (pixels darker than $T$ classified as target): on the ideal image the misclassified pixels number **0**; on the vignetted image, the misclassified pixels soar to **16327** — about 9.4% of the image's 172800 pixels. The results are shown in @fig-il-thresh-fail.
+Note that to the human eye @fig-il-scenes-b still looks readable — every solder ball can be seen. But an algorithm is not a human eye. Thresholding bright solder balls at a fixed $T=155$ (pixels $> T$ as foreground) yields **400** clean blobs (8320 foreground pixels, **0** misclassifications against itself) on the uniform image; on the vignetted image, outer balls shrink, fragment, or drop out entirely — foreground pixels fall to 6276, fragmented blobs rise to **457**, and **2054** pixels are misclassified. The results are shown in @fig-il-thresh-fail.
 
 ::: {layout-ncol=2 #fig-il-thresh-fail}
-![Ideal image binarized: 0 misclassified](figures/illumination/thresh_ideal.png){#fig-il-thresh-fail-a}
+![Uniform image binarized: 400 blobs, 0 misclassified](figures/illumination/thresh_ideal.png){#fig-il-thresh-fail-a}
 
-![Vignetted image binarized: 16327 misclassified](figures/illumination/thresh_vignetted.png){#fig-il-thresh-fail-b}
+![Vignetted image binarized: 457 fragmented blobs, 2054 misclassified](figures/illumination/thresh_vignetted.png){#fig-il-thresh-fail-b}
 
-Binarization with the fixed threshold $T=110$ (white = classified as dark target). (a) Under ideal illumination the segmentation is perfect; (b) under non-uniform illumination, whole patches of background in the corners drop below the threshold and flip to white, and the real targets near the corners are drowned in the misclassified regions, no longer extractable as independent connected components.
+Binarization with the fixed threshold $T=155$ (white = classified as solder ball). (a) Under uniform illumination every ball is cleanly extracted; (b) under non-uniform illumination, balls along the left edge and corners shrink, break apart, or vanish outright, causing missed detections and area errors.
 :::
 
-The failure mode deserves a close look: the two left corners are pressed down by the gain field to about 88 and the two right corners to about 106 — all below the threshold of 110, flipping wholesale into "target"; meanwhile the real marks lying in the corners are swallowed by these misclassified regions and can no longer be separated out. This is not a gradual degradation of "accuracy dropping a few percentage points" but **total failure** — the global threshold's premise, "the same kind of surface has the same gray value everywhere," is destroyed outright by the illumination. There are two classes of remedy: on the algorithm side, switch to locally adaptive thresholds (see @sec-thresholding); on the illumination side, cure the non-uniformity itself. This chapter takes the second route.
+The failure mode deserves a close look: the two left corners have their ball peaks dragged down to 198–202 and the right corners to 235–236, pushing large numbers of perimeter pixels below $T=155$. This is a **spatially dependent systematic failure** — the global threshold's premise, "the same kind of surface has the same gray value everywhere," is destroyed outright by the illumination. There are two classes of remedy: on the algorithm side, switch to locally adaptive thresholds (see @sec-thresholding); on the illumination side, cure the non-uniformity itself. This chapter takes the second route.
 
 ## Flat-Field Calibration and Software Correction {#sec-il-correction}
 
@@ -70,27 +70,27 @@ A more rigorous flat-field calibration also subtracts the **dark frame** — cap
 
 **Route two: shading correction with self-estimated background.** When no reference image is available, the illumination distribution can be estimated from the image itself: illumination variation is **large-scale** (a slow drift spanning the whole frame), while target structures are **small-scale** (characters a dozen-odd pixels tall, scratches a few pixels wide) — the two are separable in spatial scale. Low-pass filter at a sufficiently large scale (echoing @sec-spatial_filtering, except that here the low-frequency component is treated as the "illumination layer" to be removed rather than the signal to be kept) so that the small targets are flattened away, and what remains is an estimate of the background illumination; then normalize the original image against this background, and the correction is done. The precondition follows immediately: **the targets must be significantly smaller than the scale of the illumination variation** — if the defect itself is a large gradual patch (such as a large-area color deviation), it will be wiped out along with the illumination.
 
-We use the SciVision SDK's shading correction (parameters detailed in @sec-il-scivision) to process @fig-il-scenes-b; it is exactly an implementation of self-estimated background and **needs no flat-field reference image**. The results are shown in @fig-il-corrected.
+We apply per-pixel flat-field gain correction to the vignetted BGA image @fig-il-scenes-b using the reference image @fig-il-flat (while the accompanying project also verifies calling the reference-free `SciSvShadingCorrection::CorrectShading` interface). The results are shown in @fig-il-corrected.
 
 ::: {layout-ncol=2 #fig-il-corrected}
-![Image after shading correction](figures/illumination/scene_corrected.png){#fig-il-corrected-a}
+![Image after flat-field correction](figures/illumination/scene_corrected.png){#fig-il-corrected-a}
 
-![Thresholding at $T=110$ after correction](figures/illumination/thresh_corrected.png){#fig-il-corrected-b}
+![Thresholding at $T=155$ after correction](figures/illumination/thresh_corrected.png){#fig-il-corrected-b}
 
-The effect of software shading correction. (a) The background is flattened to a uniform level of about 125, with no visible brightness difference left between the corners and the center; (b) the same fixed threshold $T=110$ works again — the segmentation result is pixel-for-pixel identical to the ideal image, with 0 misclassifications.
+Effect of flat-field correction on the real BGA array [@Steger2018]. (a) Solder-ball brightness is restored uniformly across all four corners and the center; (b) the same fixed threshold $T=155$ works again, recovering all 400 blobs (8319 foreground pixels) and cutting misclassified pixels from 2054 down to 23 (a 98.9% reduction, leaving only 1 px integer-rounding edge jitter).
 :::
 
-Quantitatively, comparing the mean gray value of $20\times20$ background patches at the four corners and the center:
+Quantitatively, comparing the peak ball brightness within $80\times80$ patches at the four corners and the center alongside the $T=155$ segmentation results:
 
-| Image | Top-left | Top-right | Bottom-left | Bottom-right | Center | Range |
-|:--|--:|--:|--:|--:|--:|--:|
-| Ideal illumination | 160.0 | 160.0 | 160.0 | 160.0 | 160.0 | 0 |
-| Vignetted | 87.6 | 105.9 | 87.6 | 105.9 | 159.9 | 72.3 |
-| Corrected | 125.4 | 125.2 | 125.4 | 124.5 | 129.0 | 4.5 |
+| Image | Top-left | Top-right | Bottom-left | Bottom-right | Center | Blobs | Misclassified px |
+|:--|--:|--:|--:|--:|--:|--:|--:|
+| Uniform | 255 | 255 | 255 | 255 | 255 | 400 | 0 |
+| Vignetted | 202 | 235 | 198 | 236 | 255 | 457 | 2054 |
+| Flat-field corrected | 255 | 255 | 255 | 255 | 255 | 400 | 23 |
 
-: Mean gray values of background patches at the four corners and the center: correction compresses a spatial range of 72 levels down to 4.5 levels {#tbl-il-stats}
+: Peak solder-ball brightness in $80\times80$ corner/center patches and $T=155$ segmentation results: correction removes the 57-level spatial drop completely and cuts misclassifications from 2054 to 23 {#tbl-il-stats}
 
-The background range converges from 72 levels to 4.5 levels. Note that the corrected level is about 125 rather than the original 160 — what software correction guarantees is "flat," not "restored to the original value"; and for threshold segmentation, flat is enough. Under the same threshold $T=110$, the misclassified pixels drop from **16327 to 0** — pixel-for-pixel identical to the segmentation under ideal illumination.
+The 57-level corner-to-center brightness drop vanishes completely: under the same $T=155$ threshold, the blob count returns cleanly to **400** and misclassified pixels drop from **2054 to 23** (purely from 8-bit integer rounding). When a production line cannot accommodate a white reference board on a bright-field scene, the reference-free `CorrectShading` interface documented below provides the software alternative.
 
 ::: {.column-margin}
 An early version of this experiment reported "221 residual misclassifications after correction, all on the outermost 1 px ring" and misattributed them to the SDK leaving the outermost rows and columns unprocessed. A later audit found the root cause on the calling side: the bottom-right corner of `SciROI::GenRect1` is an **exclusive endpoint**, and the $(W-1,H-1)$ passed at the time excluded the last row and column from the ROI. After passing $(W,H)$ to cover the full image, the residual misclassifications vanish to 0.
@@ -135,9 +135,9 @@ A cover-glass inspection project initially used bright-field front lighting: the
 ## Summary {#sec-il-summary}
 
 - **Illumination determines the gray-value difference, and the gray-value difference sets the ceiling for the algorithm.** Selection rule of thumb: diffuse surfaces — bright field; scratches and burrs — dark field (low angle); outlines and dimensions — backlight; highly reflective flats — coaxial; curved glossy surfaces — dome. Run a sample trial first, then fix the algorithm.
-- **Non-uniform illumination (vignetting + lateral gradient) makes a global threshold fail outright**, not degrade gradually: in this chapter's experiment, the fixed threshold's misclassifications shot from 0 to 16327 pixels, with whole patches of corner background flipping over.
-- **Flat-field calibration** divides out the gain field per pixel using a white-board reference image ($g/F\cdot\bar F$); physically rigorous and computationally cheap, it is the first choice whenever a reference board can be placed. It must be redone after a lens change, an aperture change, or light-source aging.
-- **Software shading correction** estimates the background from the image itself with a large-scale low-pass filter and then normalizes — no reference image needed; the precondition is that target scale is far smaller than the illumination-variation scale. In this chapter's experiment the background range was compressed from 72 levels to 4.5, and misclassifications fell from 16327 to 0 (note that the bottom-right corner of `GenRect1` is an exclusive endpoint: a full-image ROI must be passed as $(W,H)$).
+- **Non-uniform illumination (vignetting + lateral gradient) makes a global threshold fail outright**, not degrade gradually: on the real BGA image in this chapter, fixed-threshold ($T=155$) misclassifications jumped from 0 to 2054 pixels as corner balls fragmented and dropped out (400→457 blobs).
+- **Flat-field calibration** divides out the gain field per pixel using a white-board reference image ($g/F\cdot\bar F$); physically rigorous and computationally cheap, it is the first choice whenever a reference board can be placed — here it removed the 57-level corner falloff completely, restored 400 blobs, and cut misclassifications from 2054 to 23 (98.9% reduction). Redo after a lens change, aperture change, or source aging.
+- **Software shading correction** estimates the background from the image itself with a large-scale low-pass filter and then normalizes — no reference image needed; the precondition is that target scale is far smaller than the illumination-variation scale (note that the bottom-right corner of `GenRect1` is an exclusive endpoint: a full-image ROI must be passed as $(W,H)$).
 - **The parameters are not black magic**: `correctionMethod` must be set to shading correction (0/1 only do global normalization), a single-direction `direction` leaves striping artifacts, and `extractSize` must be slightly larger than the largest target — all reproducible, measured conclusions.
 
 For a systematic treatment of illumination engineering and radiometric calibration, see further the book by Steger et al. [@Steger2018]. This chapter's flat-field calibration and shading correction address spatial non-uniformity, whereas the nonlinear response between gray value and scene irradiance — the camera response function — must be calibrated separately: Mitsunaga and Nayar [@MitsunagaNayar1999] introduced radiometric self-calibration, recovering the response curve from a few differently exposed images without any reference radiance source, a foundation for accurate photometry and HDR imaging. To instead exploit controlled illumination actively to extract information, Woodham's [@Woodham1980] photometric stereo solves per-pixel surface normals from several images taken under known, varying light directions from a single viewpoint — the classic paradigm of "active lighting for measurement".

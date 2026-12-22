@@ -69,6 +69,10 @@ The distractor cylinder is the counterexample: its geometry has nothing to do wi
 
 ![Match result: the model is overlaid back onto the gray scene at the two recovered 6DoF poses, the clean instance red and the occluded instance magenta, both fitting; the distractor cylinder, for want of coverage, is not overlaid.](figures/3d_matching/match_result.png){#fig-3m-result}
 
+Real industrial bin-picking lines are far harsher than isolated parts: bin walls, mutual stacking occlusions, and metallic dropouts occur simultaneously. @fig-3m-real-binpick pairs 2D camera views and real 3D scans from two classic bin-picking tasks — cluttered transmission shafts (445,355 points) and mixed metal castings (311,431 points) — illustrating the exact cluttered geometry that 3D surface matching, coverage scoring, and collision-free grasp planning must solve.
+
+![Real industrial bin-picking 2D and 3D scenes. (a)(b) Cluttered transmission shafts in a bin (2D view and 445,355-point 3D cloud); (c)(d) mixed metal castings (2D view and 311,431-point 3D cloud), showing severe stacking occlusion, bin-wall clutter, and missing viewpoints.](figures/3d_matching/real_binpick_scene.png){#fig-3m-real-binpick}
+
 ## SciVision Implementation {#sec-3m-scivision}
 
 As usual, first the honest record of what the SDK actually does in testing. SciVision provides two sets of 3D matching interfaces: `SciSv3DSurfaceMatch` (`CreateSurface3DModel`/`FindSurface3DImageModel`, range-image surface matching) and `SciSv3DPointsMatching` (`GetTransformationICP`/`GetTransformationPCA`, point-cloud registration). This chapter calls each via a subprocess probe, and both **fail inertly**: the return code is `rc=0` (no error, no crash), but surface matching finds **0 matches** and point-cloud ICP/PCA recovers a known translation as $(0,0,0)$, while the DLL also prints `"Directory does not exist."` to `stderr` — the same signature as several 3D modules in Part IX of this book (apparently a missing runtime resource directory). The SDK being unusable, the content of this chapter is carried by a **hand-written pipeline**.

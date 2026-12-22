@@ -82,6 +82,10 @@ Harrisコーナー抽出の閾値感度。強いフィルタリングでは真�
 
 角点を見つけた後の用途は何だろうか。代表的なものは3つある。2～3個の安定した角点を用いたワークの**粗位置決め**（テンプレートマッチングよりもはるかに高速である）。キャリブレーション板の格子交点は本質的に角点であり、**カメラキャリブレーション**の入力となる。そして特徴マッチングのための特徴点としての用途である——@sec-feature_color_matching の特徴マッチングの内部的な最初のステップは、まさにこの「どの方向にシフトしても変化が生じる」点の検出である。
 
+@fig-sf-real-features は実撮の産業サンプル（いずれも Steger・Ulrich・Wiedemann [@Steger2018] の MVTec HALCON サンプルより改変）におけるコーナー特徴と濃淡テクスチャ特徴の比較である。透過照明下ののこぎり刃では Harris コーナー検出が 13 箇所の鋭い歯先を的確に捉え、16階調の水平 GLCM 解析では不織布のランダム繊維（コントラスト $C=1.77$、均質性 $H=0.62$）と半導体ウェハの規則格子（$C=2.90$、$H=0.67$）の2次統計差が明瞭に分離される。
+
+![実撮産業サンプルにおけるコーナー・GLCMテクスチャ特徴（Steger・Ulrich・Wiedemann [@Steger2018]、MVTec HALCON サンプルより改変）。(a) のこぎり刃 `saw_01.png` の Harris コーナー検出（13歯先）；(b) 不織布 `nonwoven_01_01.png`（16階調 GLCM：$C=1.77, H=0.62$）；(c) 半導体ウェハ格子 `wafer_dies.png`（$C=2.90, H=0.67$）。](figures/shape_features/real_industrial_features.png){#fig-sf-real-features}
+
 ## SciVision 実装 {#sec-sf2-scivision}
 
 骨格は`SCIMV::SciSvSkeleton`によって提供され、2つのインタフェースを組み合わせて使用する。

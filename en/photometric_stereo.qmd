@@ -94,6 +94,10 @@ The recipe of robust photometric stereo can be condensed into one phrase: **more
 
 ![Lambertian-violation experiment: left is the 5th input containing the specular highlight, middle is the normal-error map of naive least squares (error explodes in the highlight region), right is the error map after robust rejection (the highlight region is recovered). The orange ring marks the highlight region.](figures/photometric_stereo/specular_violation.png){#fig-ps-specular width=85%}
 
+To see how classical Lambertian photometric stereo behaves on a real non-Lambertian object, @fig-ps-real-diligent runs the chapter's least-squares solver using 8 directional lights from the public DiLiGenT photometric stereo benchmark (`pot1PNG` [@Shi2019]): the recovered surface normals achieve a median angular error of $8.4^\circ$ (mean $10.9^\circ$) against ground truth, capturing the fine relief faithfully while leaving residual error chiefly on specular highlights and cast-shadow boundaries.
+
+![Real non-Lambertian photometric stereo evaluation on the public DiLiGenT benchmark (`pot1PNG` [@Shi2019]). (a) Four of 96 directional lighting captures; (b) 8-light Lambertian least-squares normal map (median angular error $8.4^\circ$); (c) ground-truth surface normal map.](figures/photometric_stereo/real_diligent_ps.png){#fig-ps-real-diligent}
+
 ## SciVision Implementation {#sec-ps-scivision}
 
 To state it honestly: SciVision's photometric stereo interface `SciSvPhotometricStereo::CalibratedPhotometricStereo` produces **silent empty output** on this machine — it does not crash, returns code `rc=0`, but the `Nx/Ny/Nz/albedo` outputs are all 0×0 empty images, and it prints "Directory does not exist." to stderr (exactly the same failure signature as `PhaseMeasure` in @sec-deflectometry, suspected to be a missing runtime resource directory). This chapter therefore records the defect faithfully with a subprocess probe, and switches the entire solution to a **hand-written per-pixel least squares** — which is exactly the mathematical substance of @sec-ps-lambertian. The core snippet follows.

@@ -64,6 +64,10 @@ Lab 空間は非線形変換を経て構成されているため、同じ $\Delt
 ピッチ測定はキャリパーと同じサブピクセルエッジカーネルを共有している。本実験における≤0.01 pxの中心誤差の大きさは、@sec-caliper_measurement の片側位置決め精度と一致している。違いは実行方法のみである。キャリパーは1回に1組のエッジを測定するのに対し、ピッチ測定器は1回に列全体を測定する。
 :::
 
+@fig-icg-real-measure は色・ギャップ・ピッチの3種の測定を実撮の産業ワークへ適用した例である。3芯ケーブル断面（MVTec AD `cable` [@Bergmann2019]）では緑・青被覆 ROI 間の CIELAB 色差が $\Delta E = 49.1$ に達し誤配線を確実に防止できる。テレセントリック透過照明のスパークプラグ画像（HALCON `spark_plug_01.png` [@Steger2018]）では電極間ギャップをサブピクセル精度で 20.6 px と計測し、のこぎり刃画像（HALCON `saw_01.png` [@Steger2018]）では 12 個の歯先から平均ピッチ $49.3 \pm 5.5$ px を得ている。
+
+![実撮ワークにおける色・ギャップ・ピッチ測定の例。(a) 3芯ケーブル絶縁被覆 ROI 色測定（$\Delta E_{G,B}=49.1$；元画像 MVTec AD `cable` [@Bergmann2019]、CC BY-NC-SA 4.0）；(b) スパークプラグ電極ギャップのサブピクセル計測（20.6 px；元画像 Steger ら [@Steger2018] `spark_plug_01.png`）；(c) のこぎり刃の歯ピッチ計測（12歯先、平均 $49.3\pm 5.5$ px；元画像 [@Steger2018] `saw_01.png`）。](figures/intensity_color_gap_measurement/real_industrial_measure.png){#fig-icg-real-measure}
+
 ## SciVision 実装 {#sec-icg-scivision}
 
 3種類の測定はそれぞれ`SciSvIntensityMeasurement`、`SciSvColorMeasurement`、`SciSvPitchMeasurer`によって処理される。輝度測定は以下の通りである。

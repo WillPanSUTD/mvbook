@@ -94,6 +94,10 @@ $$
 
 ![朗伯违背实验：左为含镜面高光的第 5 张输入，中为朴素最小二乘的法向误差图（高光区误差爆炸），右为稳健剔除后的误差图（高光区恢复）。橙环标出高光区。](figures/photometric_stereo/specular_violation.png){#fig-ps-specular width=85%}
 
+为了直观对照经典光度立体算法在真实非朗伯物体上的表现，@fig-ps-real-diligent 在公开基准数据集 DiLiGenT 的 `pot1PNG` 样本（[@Shi2019]）上，仅抽取 8 个方向光源运行本章的最小二乘朗伯光度立体求解：实测表面法向中位角误差为 $8.4^\circ$（平均 $10.9^\circ$），整体几何凹凸与真值法向图高度吻合，而残余偏差主要集中在壶身的高光区与壶嘴阴影交界处。
+
+![真实非朗伯物体的光度立体实测对照（数据源自开源 DiLiGenT 光度立体基准数据集 `pot1PNG` [@Shi2019]）。(a) 96 方向采集中的 4 帧不同打光角度原图；(b) 8 方向最小二乘朗伯光度立体估计的表面法向图（相对真值中位角误差 $8.4^\circ$）；(c) 基准真值表面法向图。](figures/photometric_stereo/real_diligent_ps.png){#fig-ps-real-diligent}
+
 ## SciVision 实现 {#sec-ps-scivision}
 
 如实说明：SciVision 的光度立体接口 `SciSvPhotometricStereo::CalibratedPhotometricStereo` 在本机**静默无输出**——它不崩溃、返回码 `rc=0`，但 `Nx/Ny/Nz/albedo` 输出全部是 0×0 的空图，并向 stderr 打印一句 "Directory does not exist."（与 @sec-deflectometry 中 `PhaseMeasure` 的失败签名如出一辙，疑似缺运行时资源目录）。因此本章用子进程探针如实记录这一缺陷，求解全部改用**手写逐像素最小二乘**——这恰好就是 @sec-ps-lambertian 的数学本体。核心片段如下。

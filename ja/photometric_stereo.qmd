@@ -94,6 +94,10 @@ $$
 
 ![ランバーシャン違反実験：左は鏡面ハイライトを含む5枚目の入力、中央は素朴な最小二乗法による法線誤差マップ（ハイライト領域で誤差が急増）、右はロバスト棄却後の誤差マップ（ハイライト領域が回復）。オレンジの輪がハイライト領域を示す。](figures/photometric_stereo/specular_violation.png){#fig-ps-specular width=85%}
 
+古典的なランバート照度差ステレオが実撮の非ランバート物体でどのように振る舞うかを確認するため、@fig-ps-real-diligent では公開ベンチマーク DiLiGenT の `pot1PNG`（[@Shi2019]）から8方向の照明画像のみを用いて本章の最小二乗法を実行した。推定法線の中央角度誤差は $8.4^\circ$（平均 $10.9^\circ$）となり、細かな凹凸は真値法線マップとよく一致する一方、鏡面ハイライト部や影の境界に非ランバート由来の誤差が残ることが確認できる。
+
+![公開ベンチマーク DiLiGenT（`pot1PNG` [@Shi2019]）を用いた実撮非ランバート物体の照度差ステレオ検証。(a) 96方向撮像のうちの4方向画像；(b) 8方向ランバート最小二乗法による法線マップ（中央角度誤差 $8.4^\circ$）；(c) 真値表面法線マップ。](figures/photometric_stereo/real_diligent_ps.png){#fig-ps-real-diligent}
+
 ## SciVision の実装 {#sec-ps-scivision}
 
 正直に記述すると、SciVision の照度差ステレオインターフェース `SciSvPhotometricStereo::CalibratedPhotometricStereo` は本機で**サイレントな空出力**を発生させる——クラッシュせず、戻り値は `rc=0` であるが、`Nx/Ny/Nz/albedo` の出力はすべて 0×0 の空画像であり、stderr に "Directory does not exist." と出力する（@sec-deflectometry の `PhaseMeasure` と全く同じ失敗パターンであり、実行時リソースディレクトリが欠落していると疑われる）。そこで本章ではサブプロセスプローブを用いてこの不具合を忠実に記録し、求解処理全体を**手書きの画素単位最小二乗法**に切り替える——これはまさに @sec-ps-lambertian の数学的な本体である。コアのコード片を以下に示す。

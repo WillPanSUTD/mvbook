@@ -93,6 +93,10 @@ $$
 
 往深一层看，**校正就是与"理想姿态"做配准**：它要对齐的目标不是另一片实测点云，而是一个解析定义的基准（这里是 $z=0$ 平面）。所以它不需要最近邻迭代——目标几何是闭式的，一步拟合即得变换。把这条思路推广，与 CAD 基准面、基准轴、基准孔的对齐，都是同一类"对齐到理想几何"的校正问题。
 
+在真实 3D 传感器扫描点云上验证截断 ICP（trimmed ICP，每轮保留 85% 最近内点）同样直观。@fig-icp-real-align 取 OPT LPF2-050-01 实拍电机点云的两个独立采样视角（初始施加 $18^\circ$ 偏航与 $(8,-6,3)$ mm 平移，并叠加 $0.12$ mm 测量噪声）：经过 25 轮点到点 SVD 迭代，截断 RMS 残差从 **3.91 mm** 稳定单调收敛至 **0.84 mm**，红蓝两帧点云紧密贴合。
+
+![真实工业 3D 扫描点云的截断 ICP 配准实测（OPT LPF2-050-01 电机点云，12,000 目标点对 6,000 源点）。(a) 初始位姿偏差（截断 RMS = 3.91 mm）；(b) 25 轮迭代收敛后贴合结果（RMS = 0.84 mm）；(c) 逐轮截断 RMS 收敛曲线。](figures/icp_registration/real_icp_alignment.png){#fig-icp-real-align}
+
 ## SciVision 实现 {#sec-icp-scivision}
 
 本章的几何与数学——kd 树、Kabsch（SVD）、点到点 / 点到面迭代、平面拟合与旋正——**全部手写**，这正是本章的核心；SciVision SDK 在此只承担点云 IO 与交叉验证的旁证角色。这个选择有实测依据：本机 SDK 的若干 3D 入口在配准场景下并不可靠——`Sci3DKdtree::CreateKdTree` 的部分重载返回错误码 `121106105`，`Sci3DAxisTransform::Transform3DPointArray` 直接以 `0xC0000005` 崩溃；唯有 `SciSv3DSurfaceCorrection::ApplyPlaneCorrection` 可用，本章用它对平面校正结果做旁证。示例工程把每个 SDK 探针放进独立子进程运行，以隔离潜在崩溃、不影响主流程出图。

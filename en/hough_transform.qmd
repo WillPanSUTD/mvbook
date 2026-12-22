@@ -74,6 +74,10 @@ The experiment continues on the same scene (@fig-ht-circles): `FindHoughCircles`
 
 The essential ceiling on accuracy must also be seen clearly: measurements show this SDK's circle centers are **quantized to a 2 px grid** and its radii step by about 0.2 px — the direct imprint of the accumulator cell size; no number of votes can buy resolution below the cell. Hence the standard industrial recipe is two-stage: **Hough for coarse localization, search lines for precise measurement** — first use Hough to find every circle across the whole image (no prior needed, occlusion-tolerant), then take the detected center and radius as the prior to construct an annular ROI and hand it to the radial search lines + robust fitting of @sec-geometric_primitives for subpixel-precise measurement. Hough answers "where", search lines answer "how precisely" — the methods of the two chapters are not rivals but upstream and downstream of one pipeline.
 
+Applying Hough lines and Hough circles together to a real stamped metal part is equally direct. @fig-ht-real-sheet runs both detectors on a backlit punched metal sheet (adapted from Steger, Ulrich & Wiedemann [@Steger2018], MVTec HALCON companion dataset `punching_sheet_inspection/punching_sheet_01.png`), extracting 3 straight sheet edges and all 8 punched circular holes directly from Canny edges for downstream hole-presence and position inspection.
+
+![Joint Hough line and circle detection on a real punched metal sheet (adapted from Steger, Ulrich & Wiedemann [@Steger2018], MVTec HALCON companion dataset `punching_sheet_inspection/punching_sheet_01.png`). (a) Backlit punched sheet; (b) Canny edges; (c) detected Hough lines (blue, 3 segments) and Hough circles (red circles with green center crosses, 8 holes).](figures/hough_transform/real_hough_industrial.png){#fig-ht-real-sheet}
+
 ## SciVision Implementation {#sec-ht-scivision}
 
 Hough lines are provided by `SCIMV::SciSvHoughLines`, which performs Canny edge extraction internally and consumes the gray image directly:

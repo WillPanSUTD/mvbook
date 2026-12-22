@@ -82,6 +82,10 @@ Lowering the filter ratio from 0.30 to 0.02 makes the detection count explode fr
 
 What do you do once the corners are found? Three typical uses: use 2–3 stable corners for **coarse localization** of a workpiece (much faster than template matching); the grid intersections of a calibration plate are corners in essence, the input to **camera calibration**; and as interest points for feature matching — the first internal step of the feature matching in @sec-feature_color_matching is exactly the detection of these "changes no matter which way you shift" points.
 
+@fig-sf-real-features illustrates corner and gray-level texture features on real industrial samples (all adapted from Steger, Ulrich & Wiedemann [@Steger2018], MVTec HALCON companion dataset): on the backlit saw blade, Harris corner detection locks directly onto all 13 sharp tooth tips, while 16-level horizontal GLCM analysis cleanly distinguishes random nonwoven fibers (contrast $C=1.77$, homogeneity $H=0.62$) from the structured semiconductor wafer lattice ($C=2.90$, $H=0.67$).
+
+![Corner and GLCM texture features on real industrial samples (adapted from Steger, Ulrich & Wiedemann [@Steger2018], MVTec HALCON companion dataset). (a) Harris corners on `saw_01.png` (13 tooth tips); (b) random nonwoven fibers `nonwoven_01_01.png` (16-level GLCM: $C=1.77, H=0.62$); (c) structured wafer lattice `wafer_dies.png` ($C=2.90, H=0.67$).](figures/shape_features/real_industrial_features.png){#fig-sf-real-features}
+
 ## SciVision Implementation {#sec-sf2-scivision}
 
 The skeleton is provided by `SCIMV::SciSvSkeleton`, with two interfaces used together:

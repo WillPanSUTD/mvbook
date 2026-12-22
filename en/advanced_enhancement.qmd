@@ -7,7 +7,7 @@ Up to this point, most of what we have done to images is "repair": removing nois
 
 ![Unsharp-mask enhancement ($\lambda=1.0$)](figures/advanced_enhancement/edge_enhanced.png){#fig-ae-sharpen-b}
 
-Unsharp-mask sharpening. (a) A sharp scene softened by a $\sigma=1.5$ Gaussian, with the step edges dragged out into transition bands; (b) moderate enhancement at $\lambda=1.0$ stands the edges back up without introducing visible artifacts.
+Unsharp-mask sharpening on a real industrial relay print image (adapted from Steger, Ulrich & Wiedemann [@Steger2018], MVTec HALCON companion dataset `print_inspection/relay_01.png`). (a) Softened by a $\sigma=1.5$ Gaussian, blurring the printed lettering and housing edges; (b) moderate enhancement at $\lambda=1.0$ stands strokes and boundaries back up without glaring artifacts.
 :::
 
 ## Sharpening and the Unsharp Mask {#sec-ae-sharpen}
@@ -24,30 +24,30 @@ where $G_{\sigma} * f$ is the Gaussian blur of $f$ (in @sec-spatial_filtering we
 Sharpening compensates for the MTF attenuation caused by lens aberrations, slight defocus, and the like (@sec-cameras_and_lenses), but it **cannot create information**: it can only amplify whatever high-frequency residue still survives, together with the noise inside it. If the MTF at some spatial frequency has already decayed to zero, the detail layer contains no trace of it whatsoever, and no value of $\lambda$ will conjure it back. Sharpening is an "amplifier", not a "restorer".
 :::
 
-We demonstrate with a controlled experiment. Take the same synthetic scene as in @sec-spatial_filtering (bright background 180, dark rectangle 60, one thin bright line 2 px wide at 250), and first soften it with SciVision's Gaussian filter ($9\times 9$, $\sigma=1.5$) to simulate a slightly defocused lens: this yields @fig-ae-sharpen-a, where the edges are already visibly fuzzy. Then, using the same Gaussian ($9\times 9$, $\sigma=1.5$) as the blur term of the unsharp mask, we enhance with $\lambda=1.0$ and obtain @fig-ae-sharpen-b: the step edges become crisp again, and the contrast of the thin bright line recovers substantially.
+We demonstrate on a real 480×360 industrial relay silkscreen image (adapted from [@Steger2018] `print_inspection/relay_01.png`). First we soften it with SciVision's Gaussian filter ($9\times 9$, $\sigma=1.5$) to simulate slight lens defocus, yielding @fig-ae-sharpen-a where printed text and symbols are visibly soft. Using the same Gaussian ($9\times 9$, $\sigma=1.5$) as the blur term of the unsharp mask with $\lambda=1.0$ yields @fig-ae-sharpen-b: character strokes and housing edges become crisp again.
 
 ## Overshoot and Ringing {#sec-ae-overshoot}
 
-Since $\lambda$ is a gain knob, would turning it up make things even sharper? @fig-ae-overshoot-a shows the result at $\lambda=4.0$: the edges are indeed "sharper", but a glaring bright halo floats around the dark rectangle, and the inside of the rectangle is rimmed with a band that is too dark. These are **overshoot** and **undershoot** — the sharpening "pushes too hard" upward and downward on the two sides of the step, driving the gray values past their original plateau levels. When the enhancement kernel has a steep frequency cutoff, the overshoot can also repeat as a decaying oscillation, called **ringing**.
+Since $\lambda$ is a gain knob, would turning it up make things even sharper? @fig-ae-overshoot-a shows the result at $\lambda=4.0$: the text looks "harder", yet glaring white halos and overly dark rims appear along every printed stroke and housing boundary. These are **overshoot** and **undershoot** — sharpening pushes gray values past their natural plateaus and even slams them into the 0/255 clipping limits. When the enhancement kernel has a steep frequency cutoff, overshoot repeats as decaying oscillations called **ringing**.
 
-Numbers are the most persuasive. We extract the gray-level profile along row 180, columns 90–150 (cutting straight across the left edge of the dark rectangle, with nominal gray values of 180 on the bright side and 60 on the dark side); the three curves are plotted in @fig-ae-overshoot-b, with statistics as follows:
+Numbers are the most persuasive. We extract the gray-level profile along row 180, columns 60–140 (cutting across high-contrast silkscreen markings and housing edges); the three curves are plotted in @fig-ae-overshoot-b, with statistics as follows:
 
-| Profile | min | max | Overshoot / undershoot |
-|------|----:|----:|:-----------:|
-| Softened original | 58 | 178 | +0 / −2 |
-| $\lambda=1.0$ | 56 | 185 | +5 / −4 |
-| $\lambda=4.0$ | 36 | 213 | **+33 / −24** |
+| Profile | min | max | Span (max − min) |
+|------|----:|----:|:----------------:|
+| Softened original | 62 | 223 | 161 |
+| $\lambda=1.0$ | 49 | 226 | 177 |
+| $\lambda=4.0$ | **0** | **248** | **248 (severe overshoot / clipping)** |
 
-: Overshoot statistics of the row-180 profile (columns 90–150); nominal gray values 180/60 {#tbl-ae-overshoot}
+: Gray-level extrema and overshoot statistics along row 180 (columns 60–140) {#tbl-ae-overshoot}
 
-At $\lambda=1.0$ the overshoot is only +5/−4 gray levels — the same order as the image noise and invisible to the eye; at $\lambda=4.0$ it surges to +33/−24, pushing out "false plateaus" of roughly 30 gray levels on each side of the edge.
+At $\lambda=1.0$, the span expands gently from 62–223 to 49–226, crisping edges without visible halos; at $\lambda=4.0$, the dark side slams straight into 0 (clipping) while the bright side shoots to 248, manufacturing glaring bright/dark halo fringes along every transition.
 
 ::: {layout-ncol=2 #fig-ae-overshoot}
 ![Over-enhancement ($\lambda=4.0$)](figures/advanced_enhancement/edge_overshoot.png){#fig-ae-overshoot-a}
 
 ![Row-180 gray-level profiles compared](figures/advanced_enhancement/edge_profile.png){#fig-ae-overshoot-b}
 
-The overshoot experiment. (a) $\lambda=4.0$ produces a pronounced bright halo outside the dark rectangle; (b) profiles over columns 90–150 (light gray = softened original, mid gray = $\lambda=1.0$, black = $\lambda=4.0$), with the edge near column 120: the $\lambda=4.0$ curve shoots to 213 and 36 on the two sides of the step, far beyond the nominal plateaus of 180/60.
+Overshoot experiment on the real relay image (source [@Steger2018]). (a) $\lambda=4.0$ produces glaring bright/dark halos around silkscreen characters and housing boundaries; (b) profiles over columns 60–140 (light gray = softened original, mid gray = $\lambda=1.0$, black = $\lambda=4.0$): the $\lambda=4.0$ curve oscillates sharply and clips to 0 on the dark side.
 :::
 
 Overshoot is by no means merely an aesthetic issue; it does real damage to both measurement and inspection. **For measurement**: the caliper tools of @sec-caliper_measurement locate edges at the derivative extrema of the gray-level profile; overshoot changes the shape of the profile on both sides of the edge, the derivative curve is distorted accordingly, and the edge positions found shift systematically — you thought sharpening made the edge "easier to find", when in fact it "moved the edge". **For inspection**: to blob analysis or threshold segmentation, the bright halo around a dark workpiece is a ring of genuinely existing high-brightness area, enough to trigger a false defect alarm; conversely, the dark rim inside a bright region may be misjudged as a crack. Hence the rule for choosing $\lambda$: **extract edge profiles on representative samples, increase $\lambda$ until the overshoot amplitude approaches the image noise amplitude, and give it no more**. Once the overshoot is buried in the noise, it has no systematic effect on downstream algorithms; in this example $\lambda=1.0$ (overshoot +5, the same level as the noise) passes, while $\lambda=4.0$ is far over the line. Also watch out for saturation: once overshoot is clipped at 0 or 255, the original gray-level information is lost for good.
@@ -71,34 +71,34 @@ The intuition behind the triangle weight is an election with vote screening: eac
 
 The recovered $\hat E$ exceeds the 8-bit range, so a final **tone mapping** step compresses it back into the displayable interval. This chapter uses the simplest global $\gamma$ mapping: $\text{out} = 255\,(\hat E/\hat E_{\max})^{1/2.2}$, where $\gamma=1/2.2$ lifts the shadows and compresses the highlights, roughly matching human visual perception.
 
-The irradiance field of the experimental scene is constructed as follows: a mid-gray background of 110; in the upper-left bright region, hidden vertical stripes of 252/272 (contrast 20, but with the peak above the 8-bit ceiling of 255); in the lower-right dark region, hidden vertical stripes of 14/24 (contrast 10, hugging the noise floor). We expose at three gain levels, ×0.25 / ×1.0 / ×4.0, each clipped to [0,255] with $\sigma=2$ readout noise added (fixed seeds 11/22/33 for reproducibility), giving the three frames of @fig-ae-exposures; fusing and tone-mapping yields @fig-ae-fused.
+The HDR experiment starts from a real specular metallic nut image (480×360; from the public MVTec AD dataset `metal_nut` category [@Bergmann2019], CC BY-NC-SA 4.0), nonlinearly mapped into an extended-dynamic-range radiance field (dark inner bore ~8–35, specular machined chamfers up to ~380). Exposing at three gain levels — ×0.35 / ×1.0 / ×3.5 — clipped to [0,255] with $\sigma=2$ readout noise (fixed seeds 11/22/33 for reproducibility) yields the three frames of @fig-ae-exposures; fusing and tone-mapping with $\gamma=1/2.2$ produces @fig-ae-fused.
 
 ::: {layout-ncol=3 #fig-ae-exposures}
-![Short exposure (×0.25)](figures/advanced_enhancement/exposure_low.png){#fig-ae-exposures-a}
+![Short exposure (×0.35)](figures/advanced_enhancement/exposure_low.png){#fig-ae-exposures-a}
 
 ![Mid exposure (×1.0)](figures/advanced_enhancement/exposure_mid.png){#fig-ae-exposures-b}
 
-![Long exposure (×4.0)](figures/advanced_enhancement/exposure_high.png){#fig-ae-exposures-c}
+![Long exposure (×3.5)](figures/advanced_enhancement/exposure_high.png){#fig-ae-exposures-c}
 
-Three exposure levels. (a) ×0.25: the bright-region stripes survive while the dark region sinks into noise; (b) ×1.0: the bright-region stripes are almost entirely clipped at 255, and the dark-region detail is barely discernible; (c) ×4.0: the dark-region stripes are clear, but the bright region is completely saturated into solid white.
+Three exposure levels on the real metallic nut (source: MVTec AD `metal_nut` [@Bergmann2019]). (a) ×0.35: bright chamfers stay unsaturated while the dark inner bore sinks into noise; (b) ×1.0: the main body is readable, yet the inner bore remains dark; (c) ×3.5: inner-bore details emerge clearly, while outer specular chamfers clip to saturation.
 :::
 
-![The HDR result after fusing the three frames and tone-mapping with $\gamma=1/2.2$: the bright-region stripes and the dark-region stripes are clearly visible at the same time.](figures/advanced_enhancement/hdr_fused.png){#fig-ae-fused}
+![HDR result after fusing the three frames and tone-mapping with $\gamma=1/2.2$ (source [@Bergmann2019]): both the dark inner-bore detail and the bright specular metallic chamfers are visible simultaneously.](figures/advanced_enhancement/hdr_fused.png){#fig-ae-fused}
 
-Beyond eyeballing, we compute the mean and standard deviation over the two stripe-detail patches (the standard deviation measures the visibility of the stripe contrast):
+Quantitatively, we compute the mean and standard deviation over a dark inner-bore patch and a bright specular-chamfer patch:
 
-| Image | Dark patch mean / std | Bright patch mean / std |
-|------|:------------------:|:------------------:|
-| Short exposure (×0.25) | 4.8 / 2.35 | 65.5 / 3.22 |
-| Mid exposure (×1.0) | 19.0 / 5.40 | 253.5 / 2.03 |
-| Long exposure (×4.0) | 76.0 / 20.13 | 255.0 / 0.00 |
-| HDR fusion | **72.5 / 8.76** | **239.8 / 5.35** |
+| Image | Dark bore mean / std | Bright chamfer mean / std |
+|------|:--------------------:|:-------------------------:|
+| Short exposure (×0.35) | 4.1 / 2.23 | 25.2 / 10.62 |
+| Mid exposure (×1.0) | 11.5 / 3.55 | 72.0 / 29.83 |
+| Long exposure (×3.5) | 40.2 / 9.89 | 210.5 / 55.80 (highlights clipped) |
+| HDR fusion | **52.2 / 4.05** | **116.6 / 23.59** |
 
-: Mean and standard deviation of the detail patches compared {#tbl-ae-patches}
+: Mean and standard deviation of the dark inner bore and bright chamfer patches on the real metal nut {#tbl-ae-patches}
 
-Read the table row by row: the short exposure's dark-patch std of 2.35 is almost equal to the readout noise $\sigma=2$ — the stripes are completely drowned; the mid exposure's bright patch has mean 253.5 and std 2.03, the residue left after clipping; the long exposure's bright-patch std is exactly 0.00 — total saturation, information reduced to zero. **Of the four images, only the fused one retains clear stripe contrast in both detail patches at once** (std 8.76 and 5.35, both several times the noise) — and that is precisely the value of HDR.
+Read the table row by row: under the short exposure, the dark bore averages only 4.1 with std 2.23 (barely above the $\sigma=2$ readout noise floor); under the long exposure, the bore lifts to 40.2 but the bright specular metallic rims clip at 255; **only the fused HDR image lifts the dark bore cleanly to 52.2 while keeping the specular chamfer comfortably unsaturated at 116.6 with rich surface contrast**.
 
-The experiment also throws in a bonus teaching point: the program prints a recovered irradiance peak of $\hat E_{\max}=300.0$, while the scene's ground truth is 272. The error comes from the short-exposure frame — its $\sigma=2$ readout noise is amplified by a factor of $1/0.25=4$ when converted back via $v/t$; at the brightest pixels, where the mid and long exposures are both saturated, the short exposure is the only "valid vote" left, and its 4×-amplified noise is pushed straight onto the estimate. The reminder: what a short-exposure frame contributes to the irradiance estimate is **amplified noise**, and a more refined implementation would multiply the triangle weight by an additional exposure-time-dependent SNR weight.
+The experiment also highlights a subtle noise effect: the recovered peak radiance prints as $\hat E_{\max}=382.9$, slightly above the noiseless ceiling of ~380. The extra error comes from the short-exposure frame — its $\sigma=2$ readout noise is amplified by $1/0.35 \approx 2.9\times$ when divided by exposure time $t$, and at the brightest pixels where mid/long exposures saturate, that amplified noise feeds straight into $\hat E$. A refined implementation weights each frame by exposure-dependent SNR in addition to the triangle weight.
 
 ## SciVision Implementation {#sec-ae-scivision}
 
@@ -148,9 +148,9 @@ A battery-shell production line laser-etches batch codes onto polished aluminum 
 ## Summary {#sec-ae-summary}
 
 - **Enhancement is amplification, not restoration.** The unsharp mask $g = f + \lambda(f - G_\sigma * f)$ amplifies the high-frequency content by $1+\lambda$, compensating the MTF attenuation caused by the lens and defocus, but detail whose MTF has already reached zero is beyond anyone's saving, and the noise gets amplified along the way.
-- **Bound $\lambda$ by the overshoot.** Extract profiles on representative edges and stop once the overshoot amplitude reaches the noise amplitude (in this chapter $\lambda=1.0$ with overshoot +5 passes; $\lambda=4.0$ with overshoot +33 is over the line); overshoot shifts caliper edge-finding systematically, and halos manufacture false defects.
-- **When dynamic range falls short, make it up with multiple exposures.** Irradiance recovery $\hat E = \sum w(v_i)v_i/t_i \,/\, \sum w(v_i)$ with triangle weights — votes from too-dark and too-bright pixels don't count; in the experiment only the fused image made the bright and dark details visible at the same time.
-- **The noise of short-exposure frames is amplified by $1/t$** (in this chapter $\hat E_{\max}=300$ against a ground truth of 272); a refined implementation should add an SNR weight, and the engineering cost of fusion is a doubled cycle time — dynamic-range problems should first be weighed against the hardware route of a higher-bit-depth camera.
+- **Bound $\lambda$ by the overshoot.** Extract profiles on representative edges and stop once the overshoot amplitude reaches the noise amplitude (on the real relay image, $\lambda=1.0$ crisps edges cleanly whereas $\lambda=4.0$ produces severe halos and clips to 0); overshoot shifts caliper edge-finding systematically, and halos manufacture false defects.
+- **When dynamic range falls short, make it up with multiple exposures.** Irradiance recovery $\hat E = \sum w(v_i)v_i/t_i \,/\, \sum w(v_i)$ with triangle weights — votes from too-dark and too-bright pixels don't count; on the real metallic nut, only the fused image preserves both dark-bore and bright-chamfer detail simultaneously.
+- **The noise of short-exposure frames is amplified by $1/t$** (recovered peak $\hat E_{\max}=382.9$ here); a refined implementation should add an SNR weight, and the engineering cost of fusion is a doubled cycle time — dynamic-range problems should first be weighed against the hardware route of a higher-bit-depth camera.
 - **The behavior of commercial-library APIs must be verified with golden experiments.** This chapter's SDK sharpening and HDR interfaces were all either mislabeled or outright crashed; the final solution let the SDK do only Gaussian filtering and I/O, with the core algorithms hand-written — the documentation is a promise; the experiment is the behavior.
 
 The standard treatment of sharpening methods such as the unsharp mask is the textbook by Gonzalez and Woods [@GonzalezWoods2018]; the methodological origin of this chapter's multi-exposure fusion is the work of Debevec and Malik at SIGGRAPH 1997, which recovers the camera response function and fuses a high-dynamic-range radiance map [@DebevecMalik1997], while the complete framework of high-dynamic-range imaging — from acquisition through display to tone mapping — is the monograph by Reinhard et al. [@Reinhard2010]. For frequency-domain analysis of sharpening filters and more systematic gray-level transformation methods, see the book by Steger et al. [@Steger2018].

@@ -73,3 +73,14 @@
 - `pwsh scripts/build-zh.ps1` 与 `build-en.ps1` 全绿（HTML+PDF）
 - 渲染无缺图/缺引用警告、无 "?@" 残留
 - `code/<章名>/build.ps1` 可重复运行成功
+
+
+## 外部数据集与案例图署名规范
+
+凡使用外部公开教材配套样例或学术公开数据集作为实验输入或配图，必须在**中/英/日三版图注**及 `references/all.bib` 中明确注明来源与许可：
+
+| 来源 | BibTeX 键 | 许可/说明 | 使用章节与样例 |
+|:--|:--|:--|:--|
+| Steger, Ulrich & Wiedemann, *Machine Vision Algorithms and Applications* (2nd ed., 2018) / MVTec HALCON 配套样例 | `@Steger2018` | 教材配套样例图，需署名 | Ch3/Ch12 (`relay_01.png`), Ch4/Ch8 (`bga1_01.png`), Ch8 (`molding_flashes_05.png`), Ch11/Ch25 (`wafer_dies.png`), Ch15 (`punching_sheet_01.png`), Ch22 (`spark_plug_01.png`, `saw_01.png`), Ch25 (`saw_01.png`, `nonwoven_01_01.png`) |
+| MVTec AD (Bergmann et al., CVPR 2019) | `@Bergmann2019` | CC BY-NC-SA 4.0 | Ch1/Ch22 (`cable`), Ch12 (`metal_nut`) |
+| DiLiGenT Photometric Stereo Benchmark (Shi et al., IEEE TPAMI 2019) | `@Shi2019` | 学术公开基准 | Ch34 (`pot1PNG`) |

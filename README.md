@@ -286,3 +286,26 @@ For contributors or authors extending the book, see **`docs/CONVENTIONS.md`** fo
 | Figure directories | 41 |
 | Stub chapters | 0 |
 | Bibliography entries | 96 |
+
+
+---
+
+## Image and Dataset Attributions
+
+Several real-world industrial and benchmark figures in this book are adapted from publicly available academic and textbook companion datasets, each explicitly cited in the corresponding figure captions and `references/all.bib`:
+
+- **MVTec HALCON Companion Dataset (*Machine Vision Algorithms and Applications*)** — Steger, Ulrich & Wiedemann (Wiley-VCH, 2nd ed., 2018, `@Steger2018`):
+  - Ch. 3 (`cameras_and_lenses`), Ch. 12 (`advanced_enhancement`): `print_inspection/relay_01.png`
+  - Ch. 4 (`illumination`), Ch. 8 (`morphology`): `bga_inspection/bga1_01.png`
+  - Ch. 8 (`morphology`): `molding_flash_detection/molding_flashes_05.png`
+  - Ch. 11 (`fourier`), Ch. 25 (`shape_features`): `wafer_dicing/wafer_dies.png`
+  - Ch. 15 (`hough_transform`): `punching_sheet_inspection/punching_sheet_01.png`
+  - Ch. 22 (`intensity_color_gap_measurement`): `spark_plug_measuring/spark_plug_01.png`, `saw_blade_inspection/saw_01.png`
+  - Ch. 25 (`shape_features`): `saw_blade_inspection/saw_01.png`, `classification_of_nonwoven_fabrics/nonwoven_01_01.png`
+- **MVTec AD Dataset** — Bergmann, Fauser, Sattlegger & Steger (CVPR 2019, `@Bergmann2019`, licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)):
+  - Ch. 1 (`digital_images`), Ch. 22 (`intensity_color_gap_measurement`): `cable/train/good/000.png`
+  - Ch. 12 (`advanced_enhancement`): `metal_nut/train/good/000.png`
+- **DiLiGenT Photometric Stereo Benchmark** — Shi et al. (IEEE TPAMI 2019, `@Shi2019`):
+  - Ch. 34 (`photometric_stereo`): `pot1PNG` directional captures and ground-truth normal map
+- **OPT Industrial Captures & Author Lab Hardware**:
+  - Ch. 3, 5, 6, 9, 10, 13, 27, 28, 30, 31, 32, 33, 35, 36, 37, 38, 39, 40, 42: real industrial 2D/3D hardware captures (OPT LPF2-050-01 3D line-laser profiler, phase-shifting structured light, speckle RGB-D, PMD deflectometry, USAF-1951 focus stacks, industrial bin-picking point clouds).
