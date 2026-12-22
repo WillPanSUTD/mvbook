@@ -1,5 +1,11 @@
 ﻿# 公共：SciVision SDK 路径与编译函数
-$script:SDK = 'G:\SciVisionSDK'
+$script:SDK = if ($env:SCIVISION_SDK) {
+    $env:SCIVISION_SDK
+} elseif (Test-Path 'G:\SciVisionSDK\sdk\h\SciData.h') {
+    'G:\SciVisionSDK\sdk'
+} else {
+    'G:\SciVisionSDK'
+}
 $script:VsDevCmd = 'C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\Tools\VsDevCmd.bat'
 
 function Build-SciExample {

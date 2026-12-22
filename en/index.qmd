@@ -8,7 +8,12 @@ by pseudocode and runnable SciVision SDK C++ examples, and presents
 "Industry Case" callouts with real parameter experience from production
 lines.
 
-The companion code for the book lives in the repository's `code/` directory.
+The companion code for the book lives in the repository's [`code/`](https://github.com/WillPanSUTD/mvbook/tree/master/code) directory.
+
+::: {.content-visible when-format="html"}
+[📄 Download the full book (PDF)](https://willpan.xyz/book/machine-vision-algorithms-en.pdf){.btn .btn-primary role="button"}
+[GitHub Repository](https://github.com/WillPanSUTD/mvbook){.btn .btn-outline-secondary role="button" target="_blank"}
+:::
 
 ## About the Author {.unnumbered}
 

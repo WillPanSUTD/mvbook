@@ -6,10 +6,11 @@
 
 本書は、産業用マシンビジョンのアルゴリズム原理を体系的に解説します。イメージングとキャリブレーション、画像エンハンスメント、位置決め、計測、検査、認識から、3Dイメージングと3D処理までをカバーします。各章では、まず直感的理解と数学的原理を説明し、疑似コードと実行可能なSciVision SDK C++の例を併せて示した上で、「産業事例」として実際の生産ラインにおけるパラメータの経験を紹介します。
 
-本書の付随コードは、リポジトリの `code/` ディレクトリにあります。
+本書の付随コードは、リポジトリの [`code/`](https://github.com/WillPanSUTD/mvbook/tree/master/code) ディレクトリにあります。
 
 ::: {.content-visible when-format="html"}
 [📄 全書PDFをダウンロード](https://willpan.xyz/book/machine-vision-algorithms-ja.pdf){.btn .btn-primary role="button"}
+[GitHub リポジトリ](https://github.com/WillPanSUTD/mvbook){.btn .btn-outline-secondary role="button" target="_blank"}
 :::
 
 ## 著者について {.unnumbered}

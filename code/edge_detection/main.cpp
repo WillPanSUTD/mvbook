@@ -14,30 +14,21 @@
 static const int W = 480, H = 360;
 static const double PI = 3.14159265358979323846;
 
-// 合成场景：背景 80
-//   强边缘（对比 100）：矩形 + 圆（灰度 180）
-//   弱边缘（对比 20） ：矩形 + 圆（灰度 100）
-//   纹理区：二维正弦纹理（幅度 ±5，周期 12px，梯度峰值≈19）——默认阈值下被拒，
-//           低阈值 (8,24) 下连同噪声一起变成大量伪边缘
-static std::vector<unsigned char> makeScene() {
-    std::vector<unsigned char> img(W * H, 80);
-    for (int r = 50; r < 170; ++r)                       // 强矩形
-        for (int c = 60; c < 200; ++c) img[r * W + c] = 180;
-    for (int r = 220; r < 320; ++r)                      // 弱矩形
-        for (int c = 60; c < 200; ++c) img[r * W + c] = 100;
-    for (int r = 0; r < H; ++r) {                        // 强圆 / 弱圆
-        for (int c = 0; c < W; ++c) {
-            double d1 = std::hypot(c - 360.0, r - 110.0);
-            double d2 = std::hypot(c - 360.0, r - 270.0);
-            if (d1 <= 55.0) img[r * W + c] = 180;
-            else if (d2 <= 50.0) img[r * W + c] = 100;
-        }
+// 读取真实连接器端子特写样图（480×360 8U 灰度）：
+// 含强对比外壳/端子边、弱对比内部卡槽边与拉丝铝壳表面纹理
+static std::vector<unsigned char> loadScene() {
+    SciImage src;
+    if (!src.ReadImage("sample\\connector.png") || src.Width() != W || src.Height() != H) {
+        std::printf("load sample\\connector.png failed (%dx%d)\n", src.Width(), src.Height());
+        std::exit(2);
     }
-    for (int r = 50; r < 330; ++r)                       // 纹理条带
-        for (int c = 225; c < 290; ++c) {
-            double v = 80.0 + 5.0 * std::sin(2 * PI * c / 12.0) * std::sin(2 * PI * r / 12.0);
-            img[r * W + c] = (unsigned char)(v + 0.5);
-        }
+    std::vector<unsigned char> img(W * H);
+    const unsigned char* p = src.ImageData();
+    int step = src.Step();
+    int ch = src.Channels();
+    for (int r = 0; r < H; ++r)
+        for (int c = 0; c < W; ++c)
+            img[r * W + c] = p[r * step + c * ch];
     return img;
 }
 
@@ -156,7 +147,7 @@ static int countEdges(const std::vector<unsigned char>& bin) {
 }
 
 int main() {
-    auto noisy = addGaussianNoise(makeScene(), 8.0);     // 高斯噪声 σ=8
+    auto noisy = loadScene();                            // 真实工业采集图像（自带传感器噪声与金属表面纹理）
     save8(noisy, "scene");
 
     SciImage img(noisy.data(), W, H, W, 1, SCI_IMAGE_8U);
@@ -208,17 +199,17 @@ int main() {
     for (int i = 0; i < W * H; ++i) mag[i] = std::sqrt(gx[i] * gx[i] + gy[i] * gy[i]);
     save8(clampDisplay(mag), "grad_mag");
 
-    // 对照组：简单阈值化 Sobel（阈值 = Canny 默认高阈值 60）——粗且碎
+    // 对照组：简单阈值化 Sobel（阈值 = Canny 默认高阈值 150）——粗且碎
     std::vector<unsigned char> sobelThresh(W * H, 0);
-    for (int i = 0; i < W * H; ++i) sobelThresh[i] = (mag[i] >= 60.0f) ? 255 : 0;
+    for (int i = 0; i < W * H; ++i) sobelThresh[i] = (mag[i] >= 150.0f) ? 255 : 0;
     save8(sobelThresh, "sobel_thresh");
 
     auto nms = nonMaxSuppress(gx, gy, mag);
     save8(clampDisplay(nms), "nms");
 
-    auto canny     = hysteresis(nms, 20.0f, 60.0f);       // 平衡：强弱边都在，噪声被拒
-    auto cannyLow  = hysteresis(nms,  8.0f, 24.0f);       // 过低：噪声/纹理变成边缘
-    auto cannyHigh = hysteresis(nms, 40.0f, 120.0f);      // 过高：弱边缘（对比 20）全部丢失
+    auto canny     = hysteresis(nms, 50.0f, 150.0f);      // 平衡：外壳、螺钉与端子轮廓清晰，铝壳纹理被拒
+    auto cannyLow  = hysteresis(nms, 15.0f,  45.0f);      // 过低：铝壳拉丝纹理与噪声大举涌出
+    auto cannyHigh = hysteresis(nms, 100.0f, 260.0f);     // 过高：内部端子与弱轮廓大片丢失
     save8(canny,     "canny");
     save8(cannyLow,  "canny_low");
     save8(cannyHigh, "canny_high");
@@ -227,7 +218,7 @@ int main() {
     int nCanny  = countEdges(canny);
     int nLow    = countEdges(cannyLow);
     int nHigh   = countEdges(cannyHigh);
-    std::printf("edge pixels: sobel_thresh=%d canny(20,60)=%d canny_low(8,24)=%d canny_high(40,120)=%d\n",
+    std::printf("edge pixels: sobel_thresh(150)=%d canny(50,150)=%d canny_low(15,45)=%d canny_high(100,260)=%d\n",
                 nThresh, nCanny, nLow, nHigh);
     std::printf("CH13 EXAMPLE OK\n");
     return 0;

@@ -3,6 +3,8 @@ project:
 
 book:
   title: 机器视觉算法——原理与工业实践
+  repo-url: https://github.com/WillPanSUTD/mvbook
+  repo-actions: [issue]
   author:
     - name: 潘威 (Will Pan)
       orcid: 0000-0002-0933-2453

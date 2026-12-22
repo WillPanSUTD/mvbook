@@ -5,6 +5,8 @@ lang: en
 
 book:
   title: "Machine Vision Algorithms: Principles and Industrial Practice"
+  repo-url: https://github.com/WillPanSUTD/mvbook
+  repo-actions: [issue]
   author:
     - name: Will Pan
       orcid: 0000-0002-0933-2453

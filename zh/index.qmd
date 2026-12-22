@@ -5,7 +5,12 @@
 配伪代码与可运行的 SciVision SDK C++ 示例，并以「工业案例」呈现
 真实产线场景中的参数经验。
 
-全书配套代码位于仓库 `code/` 目录。
+全书配套代码位于仓库 [`code/`](https://github.com/WillPanSUTD/mvbook/tree/master/code) 目录。
+
+::: {.content-visible when-format="html"}
+[📄 下载全书 PDF](https://willpan.xyz/book/machine-vision-algorithms-zh.pdf){.btn .btn-primary role="button"}
+[GitHub 源码仓库](https://github.com/WillPanSUTD/mvbook){.btn .btn-outline-secondary role="button" target="_blank"}
+:::
 
 ## 关于作者 {.unnumbered}
 

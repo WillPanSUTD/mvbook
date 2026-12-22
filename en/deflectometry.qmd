@@ -10,6 +10,8 @@ Yet a mirror can do precisely one thing other surfaces cannot: serve as a **mirr
 PMD and structured light (@sec-structured_light) are a **dual** pair: structured light requires the surface to be **diffuse** and measures **height** directly; PMD requires the surface to be **specular** and measures **slope** directly. The two use the very same phase-shifting and unwrapping machinery, yet serve two geometrically opposite classes of surface. Almost every property in this chapter has its mirror image in the structured-light chapter.
 :::
 
+![Real industrial phase-measuring deflectometry (PMD) fringe-reflection captures. Left: horizontal sinusoidal fringes reflected off an optical lens, where fringe curvature directly encodes surface slope and reveals tiny surface point defects; right: vertical fringes reflected off flat glass, where subtle ring scratches and smudges immediately distort fringe phase and modulation. For quantitative slope-integration error validation against known ground truth, the experiments below use a synthetic mirror surface.](figures/deflectometry/real_pmd_samples.png){#fig-pmd-real-samples}
+
 ## Specular Reflection and Slope Encoding {#sec-pmd-principle}
 
 The geometry of PMD is made up of three players: the **screen** that emits the fringes, the specular **surface** under test that reflects the fringes into the camera, and the imaging camera. The screen displays a spatial sinusoidal pattern at distance $L$ from the surface; each line of sight from the camera hits a point on the surface, folds back to the screen according to the law of reflection, and lands at some screen coordinate — the screen phase at that coordinate is the phase observed by that pixel.

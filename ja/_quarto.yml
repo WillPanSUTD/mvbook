@@ -3,6 +3,8 @@ project:
 
 book:
   title: マシンビジョンアルゴリズム——原理と産業実践
+  repo-url: https://github.com/WillPanSUTD/mvbook
+  repo-actions: [issue]
   author:
     - name: 潘威 (Will Pan)
       orcid: 0000-0002-0933-2453

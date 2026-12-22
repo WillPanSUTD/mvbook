@@ -2,9 +2,9 @@
 
 Workpieces on a production line never show up in the field of view at the same position and the same angle every time: vibratory bowl feeders deliver parts with scattered poses, pallet positioning has mechanical play, and pick-and-place nozzles add rotational offsets of their own. Fixturing (position correction) has to "straighten" the image before measuring, multi-camera stitching has to align several images into one coordinate system, and template matching often requires rescaling the image to a suitable resolution first — the common core of all these tasks is the **geometric transformation**: moving an image from one coordinate system to another. It looks like nothing more than "shift it a little, turn it a little," yet hidden inside are two questions that must be answered separately: **how do the coordinates map** — that is the matrix's job; **where do the new pixel values come from** — that is interpolation's job. Get either one wrong and the image develops holes, jagged edges, or a creeping blur — and blur is the sworn enemy of measurement accuracy.
 
-The experiments in this chapter use the 480×360 synthetic scene shown in @fig-geo-scene. Every structure in it is deliberately designed to give geometric transforms a hard time: the text-like block in the upper left tests detail preservation, three 1 px bright horizontal lines and three 1 px dark vertical lines test thin-line survival, a 1 px diagonal line tests oblique structure, the central 80×80 checkerboard with 2 px squares is the high-frequency pattern most sensitive to resampling, and the ring in the upper right is for observing edge smoothness.
+The experiments in this chapter use the 480×360 real industrial capture shown in @fig-geo-scene (`sample/metal_dpm.png`): a machined metal housing bearing a laser-etched DataMatrix code, an oblique slot, a screw hole, and crisp bevels. Every real industrial feature in it puts geometric transforms to the test: the dense black-and-white DataMatrix modules act like a high-frequency checkerboard highly sensitive to interpolation and resampling, while the sandblasted metal grain and machined bevels immediately expose jaggies, blur, and aliasing.
 
-![The test scene for this chapter (480×360): a text-like block, triplets of 1 px thin lines (horizontal/vertical), a 1 px diagonal line, a central checkerboard with 2 px squares, and a ring — all fine structures sensitive to interpolation and resampling.](figures/geometric_transforms/scene.png){#fig-geo-scene}
+![The test scene for this chapter (`sample/metal_dpm.png`, 480×360 real grayscale capture): a laser-etched DataMatrix code, oblique slot, screw hole, and machined bevels on a metal housing — all real industrial fine structures sensitive to interpolation and resampling.](figures/geometric_transforms/scene.png){#fig-geo-scene}
 
 ## Transformation Matrices {#sec-geo-matrix}
 
@@ -46,7 +46,7 @@ $$
 
 where $f_{00},f_{10},f_{01},f_{11}$ are the top-left, top-right, bottom-left, and bottom-right neighbors. It outputs continuously transitioning gray values — in essence a slight local smoothing.
 
-How much do they differ? We rotate the test scene by 17° with handwritten inverse-mapping implementations of nearest neighbor and bilinear (the two code paths are identical except for the sampling step); the results are in @fig-geo-rot17. We then crop the central checkerboard region and magnify it 4 times for pixel-by-pixel viewing in @fig-geo-zoom.
+How much do they differ? We rotate the test scene by 17° with handwritten inverse-mapping implementations of nearest neighbor and bilinear (the two code paths are identical except for the sampling step); the results are in @fig-geo-rot17. We then crop the rotated DataMatrix region and magnify it 4 times for pixel-by-pixel viewing in @fig-geo-zoom.
 
 ::: {layout-ncol=2 #fig-geo-rot17}
 ![Nearest neighbor](figures/geometric_transforms/rot17_nn.png){#fig-geo-rot17-a}
@@ -61,10 +61,10 @@ How much do they differ? We rotate the test scene by 17° with handwritten inver
 
 ![Bilinear ×4](figures/geometric_transforms/crop_bilinear_x4.png){#fig-geo-zoom-b}
 
-The central checkerboard region cropped and magnified 4 times. The nearest-neighbor result is visibly jagged, the black and white squares of the 2 px checkerboard scrambled by position quantization; the bilinear result has smooth edges, with the checkerboard transitioning into regular gray tones.
+The rotated DataMatrix region cropped and magnified 4 times. The nearest-neighbor result is visibly jagged, its module edges stair-stepped by position quantization; the bilinear result has smooth edge transitions and cleaner module geometry.
 :::
 
-The difference is plain to see: the nearest-neighbor rotation is covered in jaggies, and because each output pixel "jumps" to its nearest source pixel, the black and white squares of the 2 px checkerboard are scrambled into irregular fragments; the bilinear result has smooth edges and tidy geometry, at the price of introducing intermediate gray values that did not exist in the original, so fine structures go slightly soft.
+The difference is plain to see: the nearest-neighbor rotation is covered in jaggies, and because each output pixel "jumps" to its nearest source pixel, the DataMatrix module boundaries break into stair-stepped fragments; the bilinear result has smooth edges and tidy geometry, at the price of introducing intermediate gray values that did not exist in the original, so fine structures go slightly soft.
 
 ::: {.column-margin}
 **Rule for choosing the interpolation method**: measurement tasks (edge localization, calipers, registration) use bilinear or higher-order interpolation, to keep nearest neighbor's position quantization from harming subpixel accuracy; **binary masks and label images must use nearest neighbor** — bilinear would interpolate a flood of intermediate gray values between 0 and 255, and the mask would no longer be a mask.
@@ -79,13 +79,13 @@ The "slight smoothing" side effect of bilinear interpolation is almost invisible
 
 ![Absolute difference from the original](figures/geometric_transforms/accum_rot_diff.png){#fig-geo-accum-b}
 
-The cumulative resampling experiment. (a) The image "back in place" after 36 bilinear rotations of 10°: the 2 px checkerboard has blurred into a uniform gray patch, the 1 px thin lines have all but vanished, the text block is reduced to a rounded shadow, and the four corners have been clipped to black by the rotations; (b) the difference image: discrepancies are clearly visible over the central structures, while the large bright regions in the corners come from frame clipping.
+The cumulative resampling experiment. (a) The image "back in place" after 36 bilinear rotations of 10°: the DataMatrix modules blur into an unreadable gray smudge, the sandblasted metal texture and crisp bevels lose focus, and the four corners are clipped to black by the rotations; (b) the difference image: strong discrepancies appear over the high-frequency surface texture and DataMatrix modules, while the large bright regions in the corners come from frame clipping.
 :::
 
-The position did indeed come back, but the image is unrecognizable: the 2 px checkerboard has blurred completely into a uniform gray, the 1 px thin lines are reduced to faint traces, and every corner of the text block has been rounded off. Quantitatively, within the central disk of radius 170 px (avoiding the corner-clipped region), the mean absolute difference (MAD) between the 36-rotation image and the original is as high as **10.78** gray levels; as a control, a **single-step rotation by 360°** (mathematically the identity transform) has a MAD of **0.0000** — not a single byte inside the disk changed. Chaining the SDK's rotation interface 36 times gives 10.77, matching the handwritten implementation — proof that this is not a defect of any particular implementation but a property of resampling itself: **every resampling is an irreversible loss of information**.
+The position did indeed come back, but the image is unrecognizable: the DataMatrix code has blurred completely into an unreadable smudge, and the sandblasted texture and crisp bevels of the metal housing have all been rounded away. Quantitatively, within the central disk of radius 170 px (avoiding the corner-clipped region), the mean absolute difference (MAD) between the 36-rotation image and the original is as high as **18.74** gray levels; as a control, a **single-step rotation by 360°** (mathematically the identity transform) has an in-disk MAD of **0.0000** — not a single byte inside the disk changed. Chaining the SDK's rotation interface 36 times gives **18.75**, matching the handwritten implementation almost identically — proof that this is not a defect of any particular implementation but a property of resampling itself: **every resampling is an irreversible loss of information**.
 
 ::: {.column-margin}
-The full-frame MAD is 78.57, far larger than the in-disk 10.78 — it is dominated by corner clipping: with `isChangeSize=false` the frame stays fixed, each rotation swings the corners out of frame and fills them with the fill color, and after 36 rotations only an inscribed disk survives at the center. When computing error statistics, be sure to exclude this region — otherwise you are measuring clipping, not interpolation.
+The full-frame MAD is 43.32, far larger than the in-disk 18.74 — it is dominated by corner clipping: with `isChangeSize=false` the frame stays fixed, each rotation swings the corners out of frame and fills them with the fill color, and after 36 rotations only an inscribed disk survives at the center. When computing error statistics, be sure to exclude this region — otherwise you are measuring clipping, not interpolation.
 :::
 
 From this follows the most important engineering discipline of the chapter: **compose transformation matrices freely in the math; never execute them step by step on the image**. When you need "translate first, then rotate, then scale," multiply the three matrices into one in code and perform **exactly one** inverse-mapping resampling — the result is mathematically equivalent to doing it in three steps, but in image quality the two are worlds apart.
@@ -103,10 +103,10 @@ We compare using the SDK's `Sampling` interface: `NEAREST` mode amounts to takin
 
 ![AREA: area averaging, then decimation](figures/geometric_transforms/down4_prefiltered.png){#fig-geo-down4-b}
 
-Downsampling ×4 comparison. (a) Direct decimation: the 2 px checkerboard aliases into a solid dark patch, only one of the three 1 px bright lines randomly "survives," and the ring and the diagonal break into dashed lines; (b) box prefiltering followed by decimation: the checkerboard correctly averages to mid-gray, and all three thin lines are preserved — merely fainter, which is exactly what a thin line truly looks like once its energy has been spread out.
+Downsampling ×4 comparison. (a) Direct decimation: the fine sandblasted texture and DataMatrix modules alias severely, filling the frame with harsh spurious salt-and-pepper grain and jagged edges; (b) box prefiltering followed by decimation: high-frequency detail is honestly averaged into smooth gray values, keeping the housing geometry and DataMatrix structure clean and artifact-free.
 :::
 
-The direct-decimation result is shocking: the 2 px checkerboard aliases into a **solid dark patch** — the samples happen to land on the dark squares every time, and the high-frequency pattern masquerades as a low-frequency structure that never existed; of three identical 1 px bright lines only one "survives," the other two happening to be skipped by the sampling, their fate determined entirely by their position relative to the sampling grid; the ring and the diagonal break into dashes. The prefiltered result keeps every structure: the checkerboard averages to mid-gray (its only honest representation at the lower resolution), and all three thin lines remain visible, merely fainter because their energy has been spread thin. **Downsampling must be prefiltered** — missed detections of thin line-like defects very often trace back to one "convenient" direct decimation in a thumbnail pipeline.
+The direct-decimation result is striking: without prefiltering, the fine sandblasted metal texture and DataMatrix modules alias severely — sample points land randomly on bright glints or dark pits, turning high-frequency grain into glaring coarse speckles while narrow rims break into jaggies. The prefiltered result is far more honest: averaging each 4×4 block cleanly preserves the housing edges, oblique slot, and overall DataMatrix contrast without spurious aliasing noise. **Downsampling must be prefiltered** — failed thumbnail matching or missed thin-line defects very often trace back to one "convenient" direct decimation in a pyramid pipeline.
 
 `Sampling` offers 6 interpolation modes; the applicable scenarios are tabulated below.
 
@@ -121,14 +121,14 @@ The direct-decimation result is shocking: the 2 px checkerboard aliases into a *
 
 ## Mirroring, Cropping, and Stitching {#sec-geo-utility}
 
-A few common "integer-level" geometric operations remain; they involve no interpolation, move pixels byte by byte, and lose no information. **Mirroring** performs horizontal (left-right) and vertical (top-bottom) flips, commonly used to unify the orientation of images from symmetric stations or images reflected by prisms. **Cropping** extracts an ROI region into a standalone small image, reducing the data volume for subsequent processing. Here is an engineering fact that must be remembered: the bottom-right corner of SciVision's `GenRect1` rectangular ROI is an **exclusive** endpoint — passing (305,35)–(434,164) yields a **129×129** output, not 130×130 (@fig-geo-util). Writing code on the "both ends inclusive" intuition will systematically drop the last row and column. **Stitching** composes multi-camera or multi-view images into a large image; Section 5.12 of the SDK user manual provides the corresponding interfaces, which this book does not expand on.
+A few common "integer-level" geometric operations remain; they involve no interpolation, move pixels byte by byte, and lose no information. **Mirroring** performs horizontal (left-right) and vertical (top-bottom) flips, commonly used to unify the orientation of images from symmetric stations or images reflected by prisms. **Cropping** extracts an ROI region into a standalone small image, reducing the data volume for subsequent processing. Here is an engineering fact that must be remembered: the bottom-right corner of SciVision's `GenRect1` rectangular ROI is an **exclusive** endpoint — passing (140,150)–(269,279) around the DataMatrix yields a **129×129** output, not 130×130 (@fig-geo-util). Writing code on the "both ends inclusive" intuition will systematically drop the last row and column. **Stitching** composes multi-camera or multi-view images into a large image; Section 5.12 of the SDK user manual provides the corresponding interfaces, which this book does not expand on.
 
 ::: {layout-ncol=2 #fig-geo-util}
 ![Horizontal mirror](figures/geometric_transforms/mirror_h.png){#fig-geo-util-a}
 
 ![Cropping result (129×129)](figures/geometric_transforms/crop_region.png){#fig-geo-util-b}
 
-Integer-level geometric operations. (a) Horizontal mirror: a left-right flip, moved byte by byte with no interpolation; (b) the ring region cropped with exclusive endpoints (305,35)–(434,164), actual output 129×129.
+Integer-level geometric operations. (a) Horizontal mirror: a left-right flip, moved byte by byte with no interpolation; (b) the DataMatrix region cropped with exclusive endpoints (140,150)–(269,279), actual output 129×129.
 :::
 
 ## SciVision Implementation {#sec-geo-scivision}
@@ -144,7 +144,7 @@ long rc = rot.RotateShiftImage(src, fill, 17.0f,
                                /*isChangeSize=*/false, 0, 0, &dst);
 ```
 
-The parameters are, in order: input image, fill color, rotation angle (degrees), `isChangeSize` (whether to enlarge the frame to contain the full rotated result; see @sec-geo-resample for the semantics), x/y translation amounts, and the output image. Two measured facts must be known. First, **this interface exposes no interpolation-method parameter**. We compared the SDK's rotation result for +17° against the handwritten implementation's **−17°** rotation (the SDK's positive-angle direction is opposite to the textbook convention — see the second fact; the negated angle is the same geometric transform; statistics taken within the central disk of radius 170): the MAD against handwritten bilinear at −17° is **1.05**, and against handwritten nearest neighbor at −17° is **3.90** — evidence that its interior is a bilinear-class smooth interpolation, safe to use in measurement pipelines; and for the same reason, this chapter's nearest-neighbor/bilinear comparison experiments were done with the handwritten inverse mapping (the SDK exposes no nearest-neighbor mode). Second, **the rotation direction for positive angles is opposite to the common counterclockwise convention**: the same +17° given to the SDK and to code implemented per the textbook convention rotates in opposite directions. When porting code from OpenCV or similar libraries, always verify the direction with an asymmetric image first, then settle the sign of the angle.
+The parameters are, in order: input image, fill color, rotation angle (degrees), `isChangeSize` (whether to enlarge the frame to contain the full rotated result; see @sec-geo-resample for the semantics), x/y translation amounts, and the output image. Two measured facts must be known. First, **this interface exposes no interpolation-method parameter**. We compared the SDK's rotation result for +17° against the handwritten implementation's **−17°** rotation (the SDK's positive-angle direction is opposite to the textbook convention — see the second fact; the negated angle is the same geometric transform; statistics taken within the central disk of radius 170): the MAD against handwritten bilinear at −17° is **10.46**, markedly lower than handwritten nearest neighbor at −17° (**13.62**, while comparing against +17° gives 58.25, confirming the opposite sign) — evidence that its interior is a smooth interpolation class, safe to use in measurement pipelines; and for the same reason, this chapter's nearest-neighbor/bilinear comparison experiments were done with the handwritten inverse mapping (the SDK exposes no nearest-neighbor mode). Second, **the rotation direction for positive angles is opposite to the common counterclockwise convention**: the same +17° given to the SDK and to code implemented per the textbook convention rotates in opposite directions. When porting code from OpenCV or similar libraries, always verify the direction with an asymmetric image first, then settle the sign of the angle.
 
 Scaling, mirroring, and cropping are invoked as follows:
 
@@ -156,11 +156,11 @@ smp.Sampling(src, src.Width() / 4, src.Height() / 4,
 
 SCIMV::SciSvMirror mir;
 SciImage flipped;
-mir.Mirror(src, SCI_MIRROR_HOR, &flipped);   // horizontal mirror (left-right flip)
+mir.Mirror(src, 1, &flipped);                // 1 = SCI_MIRROR_HOR horizontal mirror (left-right flip)
 
 SCIMV::SciSvImageCropping cropper;
 SciROI roi;
-SciPoint tl(305, 35), br(434, 164);          // bottom-right corner is an exclusive endpoint
+SciPoint tl(140, 150), br(269, 279);         // bottom-right corner is an exclusive endpoint
 roi.GenRect1(tl, br);
 SciImage patch;
 cropper.ImageCrop(src, roi, 0, 0, &patch);   // output is 129×129
@@ -178,8 +178,8 @@ A placement-inspection project ran the pipeline "template localization → rotat
 
 - **Geometric transform = matrix + interpolation**: homogeneous coordinates unify translation, rotation, scaling, and affine transforms into $3\times 3$ matrices; generating the image requires inverse mapping — each output pixel samples back into the source image, whereas forward mapping leaves holes.
 - **Choose the interpolation method by task**: measurement tasks use bilinear or higher order; binary masks and label images must use nearest neighbor (it introduces no new gray values).
-- **Every resampling is a loss of information**: after 36 rotations of 10° back to the starting position the MAD reaches 10.78, while the single-step equivalent transform gives 0.0000. Multiply a transformation chain into one matrix first and resample only once; if a pose-aware ROI will do, don't touch the image.
-- **Downsampling must be prefiltered**: direct decimation aliases high-frequency structures (the checkerboard turns into a solid patch, thin lines vanish at random); use modes with built-in prefiltering such as AREA.
-- **Verify the engineering semantics**: `RotateShiftImage` exposes no interpolation parameter (measured to be bilinear-class) and its positive-angle direction is opposite to the common convention; the bottom-right corner of `GenRect1` is an exclusive endpoint — (305,35)–(434,164) crops a 129×129 region.
+- **Every resampling is a loss of information**: after 36 rotations of 10° back to the starting position the in-disk MAD reaches 18.74, while the single-step equivalent transform gives 0.0000. Multiply a transformation chain into one matrix first and resample only once; if a pose-aware ROI will do, don't touch the image.
+- **Downsampling must be prefiltered**: direct decimation aliases high-frequency structures (fine metal texture and DataMatrix modules erupt into coarse speckles); use modes with built-in prefiltering such as AREA.
+- **Verify the engineering semantics**: `RotateShiftImage` exposes no interpolation parameter (measured to be smooth-interpolation class) and its positive-angle direction is opposite to the common convention; the bottom-right corner of `GenRect1` is an exclusive endpoint — (140,150)–(269,279) crops a 129×129 region.
 
 The standard treatment of geometric transforms and resampling interpolation is the textbook by Gonzalez and Woods [@GonzalezWoods2018]; the widely used cubic convolution interpolation, whose accuracy sits between bilinear and spline interpolation, originates in the paper by Keys [@Keys1981]. For a more systematic treatment of geometric transforms and interpolation in measurement systems (including the relationship between projective transforms and subpixel accuracy), see the book by Steger et al. [@Steger2018].

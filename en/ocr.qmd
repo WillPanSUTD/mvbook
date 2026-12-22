@@ -4,6 +4,8 @@ When OCR (Optical Character Recognition) comes up, most people think of scanners
 
 ![Training row of the custom dot-matrix font: 16 characters, 0--9 and A--F, each 20×28 px, ink gray 50 on background 200. The character set deliberately includes confusable pairs such as 0/D and 8/B, planting the seed for the confusion experiments to come.](figures/ocr/train_chars.png){#fig-ocr-train}
 
+![Real industrial OCR samples. Left: embossed characters on a cast-metal surface (specular glints, surface scratches, and low-contrast shadows); right: multi-line printed ratings on a power adapter (varying font sizes, glare, and local blur). Classical segmentation and template/classifier pipelines are built to handle these real-world character conditions.](figures/ocr/real_ocr_samples.png){#fig-ocr-real-samples}
+
 ## The Classical OCR Pipeline {#sec-ocr-pipeline}
 
 Classical OCR decomposes "reading characters" into four steps, each built on the foundations of earlier chapters.

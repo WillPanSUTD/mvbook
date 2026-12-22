@@ -7,13 +7,20 @@
 
 static const int W = 480, H = 360;
 
-// 合成场景：亮背景 + 暗矩形（阶跃边缘）+ 一条 2px 细亮线
-static std::vector<unsigned char> makeScene() {
-    std::vector<unsigned char> img(W * H, 180);
-    for (int r = 100; r < 260; ++r)
-        for (int c = 120; c < 360; ++c) img[r * W + c] = 60;
-    for (int r = 40; r < 42; ++r)
-        for (int c = 20; c < 460; ++c) img[r * W + c] = 250;
+// 读取真实工业散料盘样图（480×360 8U 灰度，含螺丝螺纹、亮金属边缘与暗塑料件）
+static std::vector<unsigned char> loadScene() {
+    SciImage src;
+    if (!src.ReadImage("sample\\tray_parts.png") || src.Width() != W || src.Height() != H) {
+        std::printf("load sample\\tray_parts.png failed (%dx%d)\n", src.Width(), src.Height());
+        std::exit(2);
+    }
+    std::vector<unsigned char> img(W * H);
+    const unsigned char* p = src.ImageData();
+    int step = src.Step();
+    int ch = src.Channels();
+    for (int r = 0; r < H; ++r)
+        for (int c = 0; c < W; ++c)
+            img[r * W + c] = p[r * step + c * ch];
     return img;
 }
 
@@ -80,7 +87,7 @@ static void runFilter(SciImage& src, const char* tag) {
 }
 
 int main() {
-    auto clean = makeScene();
+    auto clean = loadScene();
     auto gauss = addGaussianNoise(clean, 18.0);
     auto sp    = addSaltPepper(clean, 0.04);
 

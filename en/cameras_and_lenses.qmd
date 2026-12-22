@@ -4,6 +4,8 @@ However ingenious the algorithms in a machine vision system may be, they only ev
 
 This chapter does three things. First, we establish the pinhole imaging model and derive the selection calculations that link focal length, working distance, and field of view. Next, we discuss the key engineering concepts on the sensor and lens side — pixels, shutters, depth of field, and telecentricity. Finally, we answer a question that gets asked on the production line every single day: **can "sharp" be turned into a number?** We will present two families of focus measures, compare their merits with a set of real experiments, and explain how autofocus "climbs the hill" along the resulting curve.
 
+![A real industrial vision inspection station: a 3D camera/projector unit mounted vertically above the workpiece, projecting structured illumination onto the part below.](figures/cameras_and_lenses/workstation_real.jpg){#fig-cl-workstation width=62%}
+
 ## The Pinhole Model and Imaging Geometry {#sec-cl-pinhole}
 
 The simplest and most useful camera model is the **pinhole model**: all rays pass through an ideal small aperture and form an inverted image on an image plane at distance $f$ behind it. Let a point in space have coordinates $(X, Y, Z)$ in the camera frame ($Z$ being the distance along the optical axis); its image-point coordinates are

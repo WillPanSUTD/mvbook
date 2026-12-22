@@ -8,6 +8,8 @@ And so this book enters the third dimension. Part VIII spans seven chapters: thi
 
 A note up front: this is a theory chapter (an overview of technique selection), with no standalone companion code project and no figures; the principle experiments, real data, and implementation code for each technique are given in its own dedicated chapter. The core deliverable of this chapter is the selection comparison table in @sec-3o-selection.
 
+![A real industrial 3D imaging workstation: a 3D camera/projector unit mounted overhead projecting blue structured light onto the workpiece below.](figures/3d_imaging_overview/workstation_real.jpg){#fig-3o-workstation width=60%}
+
 ## The Forms of 3D Data {#sec-3o-data}
 
 Before discussing techniques, let us settle what "3D data looks like". Industrial 3D vision has three principal representations, and they carry different amounts of information and suit different algorithms.
@@ -21,6 +23,8 @@ The three convert into one another: back-projecting a depth map pixel by pixel u
 ::: {.column-margin}
 "2.5D or true 3D" is the first clarifying question when selecting a solution. Most inline inspection (coplanarity, step height, volume) is fine with single-view 2.5D; only when a complete contour is needed (such as reverse engineering or comparison of complex curved surfaces) is multi-view stitching required, and its cost and cycle time must be budgeted separately. Mistaking the need for true 3D can multiply the budget several times over.
 :::
+
+![Four synchronized outputs from a single capture of an active-speckle stereo RGB-D industrial camera. Top-left / top-right: left and right infrared active-speckle raw frames; bottom-left: aligned color RGB image; bottom-right: reconstructed false-color depth map (black denotes occluded or out-of-range invalid pixels).](figures/3d_imaging_overview/real_speckle_rgbd.png){#fig-3o-speckle}
 
 ## The Physical Principles of the Six Techniques {#sec-3o-principles}
 

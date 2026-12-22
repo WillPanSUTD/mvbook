@@ -12,47 +12,20 @@
 static const int W = 480, H = 360;
 static const double PI = 3.14159265358979323846;
 
-// ---------- 测试场景：对插值敏感的细结构 ----------
-// 亮背景 + 文本状小块 + 1px 细线（横/竖/斜）+ 2px 细棋盘格 + 圆环
-static std::vector<unsigned char> makeScene() {
-    std::vector<unsigned char> img(W * H, 180);
-    // 文本状小块（左上角，6 行，确定性 LCG 决定块宽与间隔）
-    unsigned int seed = 12345u;
-    auto rnd = [&seed]() { seed = seed * 1664525u + 1013904223u; return seed >> 16; };
-    for (int line = 0; line < 6; ++line) {
-        int y0 = 24 + line * 16;
-        int x = 24;
-        while (x < 176) {
-            int bw = 8 + (int)(rnd() % 18u);
-            int gap = 4 + (int)(rnd() % 6u);
-            if (x + bw > 180) bw = 180 - x;
-            for (int r = y0; r < y0 + 7; ++r)
-                for (int c = x; c < x + bw; ++c) img[r * W + c] = 40;
-            x += bw + gap;
-        }
+// ---------- 测试场景：真实工业激光镭雕 DataMatrix 与机加工金属壳体 ----------
+static std::vector<unsigned char> loadScene() {
+    SciImage src;
+    if (!src.ReadImage("sample\\metal_dpm.png") || src.Width() != W || src.Height() != H) {
+        std::printf("load sample\\metal_dpm.png failed (%dx%d)\n", src.Width(), src.Height());
+        std::exit(2);
     }
-    // 2px 细棋盘格 80x80，覆盖图像中心 (239.5,179.5)
-    for (int r = 140; r < 220; ++r)
-        for (int c = 200; c < 280; ++c)
-            img[r * W + c] = (((r / 2) + (c / 2)) % 2 == 0) ? 40 : 240;
-    // 圆环：圆心 (370,100)，半径 55，宽约 2.4px
-    for (int r = 40; r <= 160; ++r)
-        for (int c = 310; c <= 430; ++c) {
-            double d = std::sqrt((c - 370.0) * (c - 370.0) + (r - 100.0) * (r - 100.0));
-            if (std::fabs(d - 55.0) <= 1.2) img[r * W + c] = 40;
-        }
-    // 1px 亮横线 ×3（y=250/256/262）
-    for (int y : {250, 256, 262})
-        for (int c = 30; c <= 200; ++c) img[y * W + c] = 250;
-    // 1px 暗竖线 ×3（x=60/66/72）
-    for (int x : {60, 66, 72})
-        for (int r = 200; r <= 330; ++r) img[r * W + x] = 30;
-    // 1px 暗斜线 (300,240)->(440,330)
-    for (int i = 0; i <= 140; ++i) {
-        int c = 300 + i;
-        int r = 240 + (int)(i * 90.0 / 140.0 + 0.5);
-        img[r * W + c] = 30;
-    }
+    std::vector<unsigned char> img(W * H);
+    const unsigned char* p = src.ImageData();
+    int step = src.Step();
+    int ch = src.Channels();
+    for (int r = 0; r < H; ++r)
+        for (int c = 0; c < W; ++c)
+            img[r * W + c] = p[r * step + c * ch];
     return img;
 }
 
@@ -142,7 +115,7 @@ static std::vector<unsigned char> toVec(SciImage& img) {
 
 int main() {
     long rc;
-    auto scene = makeScene();
+    auto scene = loadScene();
     saveBuf(scene, W, H, "scene");
     SciImage srcImg(scene.data(), W, H, W, 1, SCI_IMAGE_8U);
 
@@ -151,9 +124,9 @@ int main() {
     auto rotBil = rotateImage(scene, 17.0, INTERP_BILINEAR);
     saveBuf(rotNN,  W, H, "rot17_nn");
     saveBuf(rotBil, W, H, "rot17_bilinear");
-    // 同区域 80x80 裁剪 ×4 放大：锯齿 vs 平滑
-    saveBuf(cropUp4(rotNN,  200, 140, 80, 80), 320, 320, "crop_nn_x4");
-    saveBuf(cropUp4(rotBil, 200, 140, 80, 80), 320, 320, "crop_bilinear_x4");
+    // 同区域 80x80 裁剪 ×4 放大（对准旋转后的 DataMatrix 细格）：锯齿 vs 平滑
+    saveBuf(cropUp4(rotNN,  160, 170, 80, 80), 320, 320, "crop_nn_x4");
+    saveBuf(cropUp4(rotBil, 160, 170, 80, 80), 320, 320, "crop_bilinear_x4");
 
     // ---- SDK 旋转探测：RotateShiftImage 用的是哪种插值/方向？----
     SCIMV::SciSvRotationShift rot;
@@ -216,13 +189,13 @@ int main() {
     // ---- 4) 镜像 + 裁剪（一行式工具操作）----
     SCIMV::SciSvMirror mir;
     SciImage mirImg;
-    rc = mir.Mirror(srcImg, SCI_MIRROR_HOR, &mirImg);   // 水平镜像（左右翻转）
+    rc = mir.Mirror(srcImg, 1, &mirImg);   // 1 = SCI_MIRROR_HOR 水平镜像（左右翻转）
     std::printf("Mirror(HOR) rc=%ld\n", rc); if (rc) std::exit(1);
     saveSci(mirImg, "mirror_h");
 
     SCIMV::SciSvImageCropping cropper;
     SciROI roi;
-    SciPoint tl(305, 35), br(434, 164);                 // 圆环所在 130x130 区域
+    SciPoint tl(140, 150), br(269, 279);                 // DataMatrix 所在 130x130 区域（排他端点输出 129x129）
     roi.GenRect1(tl, br);
     SciImage cropImg;
     rc = cropper.ImageCrop(srcImg, roi, 0, 0, &cropImg);

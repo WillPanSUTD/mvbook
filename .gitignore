@@ -1,7 +1,9 @@
 /zh/_book/
 /en/_book/
+/ja/_book/
 /zh/.quarto/
 /en/.quarto/
+/ja/.quarto/
 *.exe
 *.obj
 *.pdb
@@ -10,3 +12,5 @@
 index_files/
 /zh/figures/
 /en/figures/
+/ja/figures/
+.superpowers/

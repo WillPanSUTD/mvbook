@@ -68,6 +68,8 @@ Reed-Solomon 的纠错预算：$n_{\text{ecc}}$ 个校验码字可纠正 $t$ 个
 
 顺带一提 **QR 码**：它与 DataMatrix 同属"矩阵码 + Reed-Solomon"家族，差别主要在定位方式——QR 用三个角上的回字形定位图案，DataMatrix 用 L 形实边，前者更利于远距离、大符号的快速定位，后者在小尺寸直接打标（DPM）场合更紧凑。SDK 提供 `ReadQR` 接口，但本章测试图中没有 QR 符号，未做 QR 实验，原理结论可类推。
 
+![产线真实工业 DataMatrix 二维码对比。左：金属壳体表面激光镭雕直接零件标记（DPM），反差低、背景带机加工纹理但码元完整；右：电源适配器喷码 DataMatrix，右下角存在局部脏污/烧蚀遮挡——这正是 Reed-Solomon 纠错所要对抗的真实缺陷形态。](figures/barcodes/real_dm_industrial.png){#fig-bc-real-dm}
+
 ## 闭环验证方法论 {#sec-bc-roundtrip}
 
 上一节的 DataMatrix 图像从哪来？这里有个值得展开的方法论问题：SciVision SDK **只有解码 API，没有任何生成 API**，testImage 目录里也没有二维码图像。要做二维码实验，我们在示例工程里**手写了一个 ECC200 编码器**（约 150 行）：在 GF(256)（本原多项式 301）上实现 Reed-Solomon 编码（生成多项式根 $\alpha^1\!\dots\!\alpha^{12}$），按 ASCII 模式编码文本（双数字压缩为一个码字、253 态算法填充），再按 ISO/IEC 16022 附录 F 的标准放置算法把 12+12 个码字铺进 16×16 符号，加上定位边与时钟边渲染成图。

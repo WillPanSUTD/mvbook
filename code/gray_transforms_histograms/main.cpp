@@ -11,67 +11,33 @@
 static const int W = 480, H = 360;
 static const double PI = 3.14159265358979323846;
 
-// 低对比场景的灰度区间：仅占据 [GMIN, GMAX]
-static const int GMIN = 90, GMAX = 150;
+// 真实低对比工业件（金属凹陷盖件）的灰度区间：实测自然占据 [3, 92]
+static const int GMIN = 3, GMAX = 92;
 
-// 平坦背景测量区（位于"平坦板"对象内部，用于均衡化噪声放大测量）
-static const int FP_C0 = 310, FP_R0 = 35, FP_C1 = 434, FP_R1 = 104;
+// 平坦暗背景测量区（用于对比线性拉伸与均衡化对平坦区噪声的放大）
+static const int FP_C0 = 10,  FP_R0 = 10,  FP_C1 = 110, FP_R1 = 70;
 // 暗调/亮调测量区（用于伽马校正前后均值对比）
-static const int SH_C0 = 80,  SH_R0 = 170, SH_C1 = 200, SH_R1 = 280;   // 暗矩形内部
-static const int HL_C0 = 305, HL_R0 = 205, HL_C1 = 355, HL_R1 = 255;   // 亮圆内部
+static const int SH_C0 = 135, SH_R0 = 105, SH_C1 = 165, SH_R1 = 135;   // 偏暗金属边沿区
+static const int HL_C0 = 320, HL_R0 = 160, HL_C1 = 385, HL_R1 = 230;   // 亮金属曲面区
 
 static unsigned char clamp8(double v) {
     return (unsigned char)(v < 0 ? 0 : (v > 255 ? 255 : v + 0.5));
 }
 
-// 合成低对比场景：正弦纹理背景 + 平坦板 + 暗矩形 + 亮圆 + 细线/条纹细节，
-// 加 σ=2 高斯噪声后整体钳到 [90,150]，并放置 90/150 锚块保证区间端点被占据
-static std::vector<unsigned char> makeScene() {
+// 读取真实低对比工业样图（480×360 8U 灰度，自然低照度采集，灰度落在 [3, 92]）
+static std::vector<unsigned char> loadScene() {
+    SciImage src;
+    if (!src.ReadImage("sample\\metal_dent_lowcontrast.png") || src.Width() != W || src.Height() != H) {
+        std::printf("load sample\\metal_dent_lowcontrast.png failed (%dx%d)\n", src.Width(), src.Height());
+        std::exit(2);
+    }
     std::vector<unsigned char> img(W * H);
+    const unsigned char* p = src.ImageData();
+    int step = src.Step();
+    int ch = src.Channels();
     for (int r = 0; r < H; ++r)
         for (int c = 0; c < W; ++c)
-            img[r * W + c] = clamp8(115.0 + 10.0 * std::sin(2 * PI * c / 37.0)
-                                                * std::sin(2 * PI * r / 29.0));
-    // 平坦板（恒定 122，内部留作噪声测量）
-    for (int r = 25; r <= 114; ++r)
-        for (int c = 300; c <= 444; ++c) img[r * W + c] = 122;
-    // 暗矩形对象
-    for (int r = 150; r <= 299; ++r)
-        for (int c = 60; c <= 219; ++c) img[r * W + c] = 95;
-    // 亮圆对象
-    for (int r = 175; r <= 285; ++r)
-        for (int c = 275; c <= 385; ++c)
-            if ((r - 230) * (r - 230) + (c - 330) * (c - 330) <= 55 * 55) img[r * W + c] = 148;
-    // 细节：2px 水平亮线 + 2px 垂直暗线
-    for (int r = 130; r <= 131; ++r)
-        for (int c = 20; c <= 460; ++c) img[r * W + c] = 145;
-    for (int r = 20; r <= 124; ++r)
-        for (int c = 240; c <= 241; ++c) img[r * W + c] = 100;
-    // 细节：底部分辨率条纹（条宽 1/2/3 px，95/145 交替）
-    {
-        int c0 = 30;
-        for (int wbar = 1; wbar <= 3; ++wbar) {
-            for (int k = 0; k < 10 && c0 + wbar <= 200; ++k) {
-                unsigned char v = (k % 2 == 0) ? 145 : 95;
-                for (int r = 315; r <= 350; ++r)
-                    for (int dc = 0; dc < wbar; ++dc) img[r * W + c0 + dc] = v;
-                c0 += wbar;
-            }
-            c0 += 6;
-        }
-    }
-    // 高斯噪声（固定种子，可复现）
-    std::mt19937 rng(42);
-    std::normal_distribution<double> n(0.0, 2.0);
-    for (auto& p : img) {
-        double v = p + n(rng);
-        p = (unsigned char)(v < GMIN ? GMIN : (v > GMAX ? GMAX : v + 0.5));
-    }
-    // 锚块：保证直方图恰好占满 [90,150]
-    for (int r = 320; r <= 339; ++r) {
-        for (int c = 420; c <= 439; ++c) img[r * W + c] = (unsigned char)GMIN;
-        for (int c = 444; c <= 463; ++c) img[r * W + c] = (unsigned char)GMAX;
-    }
+            img[r * W + c] = p[r * step + c * ch];
     return img;
 }
 
@@ -179,7 +145,7 @@ int main() {
     SciROI roi;
 
     // ---------- 1. 低对比场景 + 处理前直方图 ----------
-    auto sceneBuf = makeScene();
+    auto sceneBuf = loadScene();
     save(sceneBuf, "scene_lowcontrast");
     SciImage scene(sceneBuf.data(), W, H, W, 1, SCI_IMAGE_8U);
     Stats stOrig = calcStats(scene, "original");
@@ -197,6 +163,7 @@ int main() {
     //（method=0 实测对本图不做任何变换，疑似 SDK 缺陷，故采用 method=1）
     long rc = eq.LineStretchHist(scene, roi, 1, 0.0, 0.0, GMIN, GMAX, &stretched);
     std::printf("LineStretchHist rc=%ld\n", rc); if (rc) return 1;
+    stretched = stretched.DeepCopy();   // 避免后续同实例调用复写内部缓冲
     saveSci(stretched, "stretched");
     Stats stStretch = calcStats(stretched, "stretched");
     drawHistImage(stStretch.hist, "hist_stretched");
@@ -239,8 +206,10 @@ int main() {
     SciImage gamma05, gamma20;
     rc = bright.AdjustGamma(stretched, roi, 0.5f, &gamma05);
     std::printf("AdjustGamma(0.5) rc=%ld\n", rc); if (rc) return 1;
+    gamma05 = gamma05.DeepCopy();       // 独立拷贝，防止第二次 AdjustGamma 覆写缓冲
     rc = bright.AdjustGamma(stretched, roi, 2.0f, &gamma20);
     std::printf("AdjustGamma(2.0) rc=%ld\n", rc); if (rc) return 1;
+    gamma20 = gamma20.DeepCopy();
     saveSci(gamma05, "gamma05");
     saveSci(gamma20, "gamma20");
     {
