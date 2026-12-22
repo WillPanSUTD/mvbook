@@ -1,9 +1,15 @@
 # 机器视觉算法——原理与工业实践
 # Machine Vision Algorithms: Principles and Industrial Practice
 
-> A bilingual (Chinese / English) algorithm-principles textbook on industrial machine vision,
+> A trilingual (Chinese / English / Japanese) open-source algorithm-principles textbook on industrial machine vision,
 > built with [Quarto](https://quarto.org).
-> **42 chapters · 9 parts · dual HTML + PDF output · runnable SciVision SDK C++ examples**
+> **42 chapters · 9 parts · HTML + PDF output · runnable SciVision SDK C++ examples**
+>
+> **Read Online & Download PDF:**
+> [English](https://willpan.xyz/book/en/) ([PDF](https://willpan.xyz/book/machine-vision-algorithms-en.pdf)) ·
+> [中文](https://willpan.xyz/book/zh/) ([PDF](https://willpan.xyz/book/machine-vision-algorithms-zh.pdf)) ·
+> [日本語](https://willpan.xyz/book/ja/) ([PDF](https://willpan.xyz/book/machine-vision-algorithms-ja.pdf)) ·
+> [Language Chooser](https://willpan.xyz/book/)
 
 ---
 
@@ -135,11 +141,10 @@ Every chapter follows the same structure:
 | PowerShell | ≥ 7 | Build scripts |
 
 ### SDK (required for code examples)
-- **SciVision SDK** at `G:\SciVisionSDK\`
-  - Headers: `G:\SciVisionSDK\h\`
-  - Import libraries: `G:\SciVisionSDK\lib\x64\`
-  - DLLs (must be on PATH): `G:\SciVisionSDK\bin\x64\`
-  - Test images: `G:\SciVisionSDK\testImage\`
+- **SciVision SDK** (configured via `$env:SCIVISION_SDK`, defaulting to `G:\SciVisionSDK\sdk\` or `G:\SciVisionSDK\`):
+  - Headers: `<SDK>\h\`
+  - Import libraries: `<SDK>\lib\x64\`
+  - DLLs (automatically prepended to `PATH` by `sci_env.ps1`): `<SDK>\bin\x64\`
 
 The book text and HTML output are readable without the SDK; examples only need it to recompile.
 
@@ -155,20 +160,24 @@ mvbook/
 │   ├── part_*.qmd          # Part dividers
 │   └── <chapter>.qmd       # 42 chapter files
 ├── en/                     # English Quarto book (mirror structure)
-├── figures/                # Shared figures (zh/ and en/ both reference these)
+├── ja/                     # Japanese Quarto book (mirror structure)
+├── figures/                # Shared figures (zh/, en/, and ja/ all reference these)
 │   └── <chapter>/          # Per-chapter sub-directories
 ├── code/                   # SciVision SDK C++ examples
 │   ├── common/
 │   │   └── sci_env.ps1     # Shared build helpers (Build-SciExample, Invoke-SciExample)
 │   └── <chapter>/
 │       ├── main.cpp
-│       └── build.ps1
+│       ├── build.ps1
+│       └── sample/         # Self-contained industrial sample images (where used)
 ├── references/
 │   └── all.bib             # Shared BibTeX database
 └── scripts/
     ├── build-zh.ps1        # Full Chinese build (HTML + PDF)
     ├── build-en.ps1        # Full English build (HTML + PDF)
-    └── sync-figures.ps1    # Copy figures/ into zh/_book/ and en/_book/
+    ├── build-ja.ps1        # Full Japanese build (HTML + PDF)
+    ├── sync-figures.ps1    # Mirror figures/ into zh/, en/, and ja/
+    └── deploy-homepage.ps1 # Render all 3 editions and deploy to homepage static/book/
 ```
 
 ---
@@ -178,26 +187,26 @@ mvbook/
 ### HTML + PDF (recommended)
 
 ```powershell
-# Chinese version  →  zh/_book/
+# Chinese version   →  zh/_book/
 pwsh scripts/build-zh.ps1
 
-# English version  →  en/_book/
+# English version   →  en/_book/
 pwsh scripts/build-en.ps1
+
+# Japanese version  →  ja/_book/
+pwsh scripts/build-ja.ps1
 ```
 
 Each script runs `sync-figures` then `quarto render`, producing both an HTML website and a PDF.
-
-Expected outputs:
-- `zh/_book/机器视觉算法——原理与工业实践.pdf` (~23 MB)
-- `en/_book/Machine-Vision-Algorithms--Principles-and-Industrial-Practice.pdf` (~23 MB)
 
 ### HTML only (faster iteration)
 
 ```powershell
 # sync figures first, then render
 pwsh scripts/sync-figures.ps1
-quarto render zh
-quarto render en
+quarto render zh --to html
+quarto render en --to html
+quarto render ja --to html
 ```
 
 ---
@@ -272,9 +281,8 @@ For contributors or authors extending the book, see **`docs/CONVENTIONS.md`** fo
 |------|-------|
 | Chinese chapters | 42 / 42 |
 | English chapters | 42 / 42 |
+| Japanese chapters | 42 / 42 |
 | Runnable C++ example projects | 41 |
-| Figure directories | 40 |
+| Figure directories | 41 |
 | Stub chapters | 0 |
-| Git commits | 74 |
-| Chinese PDF | ~23.4 MB |
-| English PDF | ~22.9 MB |
+| Bibliography entries | 96 |
