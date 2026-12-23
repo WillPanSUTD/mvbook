@@ -42,6 +42,21 @@ book:
                  icp_registration.qmd, 3d_matching.qmd, 3d_measurement.qmd,
                  3d_inspection.qmd]
     - references.qmd
+  navbar:
+    title: false
+    pinned: true
+    left:
+      - icon: house-door
+        text: "返回主页 (willpan.xyz)"
+        href: https://willpan.xyz/zh/
+    right:
+      - text: "EN"
+        href: ../en/
+      - text: "日本語"
+        href: ../ja/
+      - icon: file-earmark-pdf
+        text: "PDF"
+        href: ../machine-vision-algorithms-zh.pdf
   sidebar:
     style: floating
     collapse-level: 2
